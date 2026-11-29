@@ -1,9 +1,9 @@
 {
-  "version": "1.2.0y",
-  "build": "101",
+  "version": "1.2.0z",
+  "build": "102",
   "dev": "",
-  "notes": "В ChatGPT и других приложениях, которые сообщают только границы поля, плашка теперь остаётся рядом с началом ввода. При наличии координат каретки плашка следует за ней.",
-  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.0y",
-  "sha256": "f17f4c26b7fc90693baca94d928f23612d66cbcdb55a2b3e862594253fd398c5",
-  "source_commit": "5b5032ae6b8ac9ac724ae20e6ad53690e8eea3e2"
+  "notes": "В настройках появилось боковое меню с поиском по разделам. В разделе «Плашка у курсора» можно выбрать её положение над полем ввода или под ним, слева или справа.",
+  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.0z",
+  "sha256": "790e7b5a0ecaaf8139eef9d151ace8c83b197ec19f07c3361647bb32cf5c5846",
+  "source_commit": "597ddf0187ac57a0817671f29b7c6ae0215a41ae"
 }
