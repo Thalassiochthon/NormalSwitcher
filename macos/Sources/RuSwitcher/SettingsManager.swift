@@ -1,6 +1,10 @@
 import Foundation
 import ServiceManagement
 
+enum CaretPanelPosition: String {
+    case automatic, aboveLeft, aboveRight, belowLeft, belowRight
+}
+
 /// Централизованное хранение настроек через UserDefaults
 /// Настройки приложения. Свойства thread-safe через UserDefaults.
 final class SettingsManager: @unchecked Sendable {
@@ -59,6 +63,7 @@ final class SettingsManager: @unchecked Sendable {
         static let caretTranslation = "com.ruswitcher.caretTranslation"
         static let caretTranslationTargets = "com.ruswitcher.caretTranslationTargets"
         static let caretTools = "com.ruswitcher.caretTools"
+        static let caretPanelPosition = "com.ruswitcher.caretPanelPosition"
         static let caretLearnsCorrections = "com.ruswitcher.caretLearnsCorrections"
         static let caretFlag = "com.ruswitcher.caretFlag"
         static let secureInputNotice = "com.ruswitcher.secureInputNotice"
@@ -401,6 +406,11 @@ final class SettingsManager: @unchecked Sendable {
     var caretTools: Bool {
         get { defaults.bool(forKey: Keys.caretTools) }
         set { defaults.set(newValue, forKey: Keys.caretTools) }
+    }
+
+    var caretPanelPosition: CaretPanelPosition {
+        get { defaults.string(forKey: Keys.caretPanelPosition).flatMap(CaretPanelPosition.init(rawValue:)) ?? .automatic }
+        set { defaults.set(newValue.rawValue, forKey: Keys.caretPanelPosition) }
     }
 
     var caretTranslationTargets: [String: String] {

@@ -272,14 +272,22 @@ final class CaretIndicator: NSObject {
         let size = NSSize(width: labelWidth + controlsWidth, height: persistent ? 21 : 19)
         if panel.frame.size != size { panel.setContentSize(size) }
         let rtl = Locale.Language(identifier: languageCode ?? "und").characterDirection == .rightToLeft
-        let caret = caretLocation(pid: app.processIdentifier, fallbackRTL: rtl)
+        let preferredPosition = persistent ? SettingsManager.shared.caretPanelPosition : .automatic
+        let caret = caretLocation(pid: app.processIdentifier, fallbackRTL: rtl,
+                                  needsEditorFrame: preferredPosition != .automatic)
         if case .protectedField = caret {
             pointerAnchor = nil
             hide()
             return
         }
         if persistent {
-            if case .known(let rect, let rtl) = caret, position(forCaret: rect, rtl: rtl) {
+            if preferredPosition != .automatic, let editor = caret.editorFrame {
+                pointerAnchor = nil
+                guard positionAtEditorCorner(editor, preferred: preferredPosition) else {
+                    hide()
+                    return
+                }
+            } else if case .known(let rect, let rtl, _) = caret, position(forCaret: rect, rtl: rtl) {
                 pointerAnchor = nil
             } else if case .selection(let bounds, let editor) = caret,
                       positionOutsideEditor(selection: bounds, editor: editor, pid: app.processIdentifier) {
@@ -307,7 +315,7 @@ final class CaretIndicator: NSObject {
             visible = true
             return
         }
-        if case .known(let rect, let rtl) = caret, position(forCaret: rect, rtl: rtl) {
+        if case .known(let rect, let rtl, _) = caret, position(forCaret: rect, rtl: rtl) {
             rslog("layout-indicator: caret")
         } else if positionBesidePointer(NSEvent.mouseLocation) {
             rslog("layout-indicator: pointer")
@@ -361,6 +369,35 @@ final class CaretIndicator: NSObject {
         let y = above + size.height <= visible.maxY ? above : caret.minY - size.height - 4
         guard y >= visible.minY else { return nil }
         return CGPoint(x: x.rounded(), y: y.rounded())
+    }
+
+    static func editorCornerOrigin(editor: CGRect, size: CGSize, visible: CGRect,
+                                   preferred: CaretPanelPosition) -> CGPoint? {
+        let field = editor.intersection(visible)
+        guard preferred != .automatic, !field.isEmpty,
+              size.width <= visible.width, size.height <= visible.height else { return nil }
+        let alignsRight = preferred == .aboveRight || preferred == .belowRight
+        let prefersAbove = preferred == .aboveLeft || preferred == .aboveRight
+        let alignedX = alignsRight ? field.maxX - size.width : field.minX
+        let x = min(max(alignedX, visible.minX), visible.maxX - size.width)
+        let gap: CGFloat = 8
+        let above = CGPoint(x: x, y: field.maxY + gap)
+        let below = CGPoint(x: x, y: field.minY - gap - size.height)
+        let side = CGPoint(x: alignsRight ? field.maxX + gap : field.minX - gap - size.width,
+                           y: prefersAbove ? field.maxY - size.height : field.minY)
+        let candidates = prefersAbove ? [above, below, side] : [below, above, side]
+        return candidates.first { visible.contains(CGRect(origin: $0, size: size)) }
+    }
+
+    private func positionAtEditorCorner(_ editor: CGRect, preferred: CaretPanelPosition) -> Bool {
+        for screen in NSScreen.screens {
+            if let point = Self.editorCornerOrigin(editor: editor, size: panel.frame.size,
+                                                   visible: screen.visibleFrame, preferred: preferred) {
+                if panel.frame.origin != point { panel.setFrameOrigin(point) }
+                return true
+            }
+        }
+        return false
     }
 
     static func outsideEditorOrigin(selection: CGRect?, editor: CGRect?, size: CGSize, visible: CGRect,
@@ -513,21 +550,28 @@ final class CaretIndicator: NSObject {
     }
 
     private enum CaretLocation {
-        case known(NSRect, rtl: Bool)
+        case known(NSRect, rtl: Bool, editor: NSRect?)
         case selection(NSRect, editor: NSRect?)
         case editorWithoutCaret(NSRect?, hasSelection: Bool = false)
         case unavailable
         case protectedField
+
+        var editorFrame: NSRect? {
+            switch self {
+            case .known(_, _, let editor), .selection(_, let editor), .editorWithoutCaret(let editor, _): editor
+            case .unavailable, .protectedField: nil
+            }
+        }
     }
 
-    private func caretLocation(pid: pid_t, fallbackRTL: Bool) -> CaretLocation {
+    private func caretLocation(pid: pid_t, fallbackRTL: Bool, needsEditorFrame: Bool) -> CaretLocation {
         guard AXIsProcessTrusted() else { return .unavailable }
         let axApp = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(axApp, persistent ? 0.012 : 0.025)
         let appFocus = focusedElement(axApp)
         var editorFallback: CaretLocation?
         func inspect(_ element: AXUIElement) -> CaretLocation? {
-            let location = caretLocation(in: element, fallbackRTL: fallbackRTL)
+            let location = caretLocation(in: element, fallbackRTL: fallbackRTL, needsEditorFrame: needsEditorFrame)
             switch location {
             case .unavailable: return nil
             case .editorWithoutCaret(let anchor, _):
@@ -543,12 +587,13 @@ final class CaretIndicator: NSObject {
         if persistent, editorFallback == nil, let editor = resolvedEditor(pid),
            appFocus.map({ !CFEqual($0, editor) }) ?? true,
            systemFocus.map({ !CFEqual($0, editor) }) ?? true {
-            return inspect(editor) ?? editorFallback ?? .editorWithoutCaret(editorAnchor(in: editor))
+            return inspect(editor) ?? editorFallback ?? .editorWithoutCaret(
+                needsEditorFrame ? accessibilityFrame(of: editor) : editorAnchor(in: editor))
         }
         return editorFallback ?? .unavailable
     }
 
-    private func caretLocation(in element: AXUIElement, fallbackRTL: Bool) -> CaretLocation {
+    private func caretLocation(in element: AXUIElement, fallbackRTL: Bool, needsEditorFrame: Bool) -> CaretLocation {
         AXUIElementSetMessagingTimeout(element, persistent ? 0.012 : 0.025)
         var subrole: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,
@@ -559,8 +604,12 @@ final class CaretIndicator: NSObject {
         let nativeCaret = index.flatMap { insertionBounds(of: element, at: $0) }
         let marker = nativeCaret == nil ? axBoundsViaTextMarker(of: element) : nil
 
+        func editorFrame() -> NSRect? {
+            needsEditorFrame ? accessibilityFrame(of: element) : editorAnchor(in: element)
+        }
+
         if persistent, let range, range.length > 0, isEditableField(element) {
-            let editor = editorAnchor(in: element)
+            let editor = editorFrame()
             if let bounds = textBounds(of: element, range: range) ?? marker,
                bounds.width > 4, let selection = Self.appKitRect(bounds) {
                 return .selection(selection, editor: editor)
@@ -569,14 +618,14 @@ final class CaretIndicator: NSObject {
         }
         if persistent, range == nil, let marker, marker.width > 4,
            isEditableField(element), let selection = Self.appKitRect(marker) {
-            return .selection(selection, editor: editorAnchor(in: element))
+            return .selection(selection, editor: editorFrame())
         }
         let exactCaret = nativeCaret ?? marker.flatMap { Self.isInsertionRect($0) ? $0 : nil }
         guard let bounds = exactCaret ?? (persistent ? index.flatMap {
             insertionBoundsFromGlyphs(of: element, at: $0, rtl: fallbackRTL)
         } : nil), let rect = Self.appKitRect(bounds) else {
             guard persistent, index != nil || isEditableField(element) else { return .unavailable }
-            return .editorWithoutCaret(editorAnchor(in: element))
+            return .editorWithoutCaret(editorFrame())
         }
 
         var rtl = fallbackRTL
@@ -590,7 +639,8 @@ final class CaretIndicator: NSObject {
                 rtl = previous.midX > bounds.midX
             }
         }
-        return .known(rect, rtl: rtl)
+        let editor = needsEditorFrame ? editorFrame() : nil
+        return .known(rect, rtl: rtl, editor: editor?.contains(CGPoint(x: rect.midX, y: rect.midY)) == true ? editor : nil)
     }
 
     private static func appKitRect(_ rect: CGRect) -> CGRect? {

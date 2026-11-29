@@ -70,11 +70,16 @@ struct ClipboardHistoryWindowTests {
         controller.onOpenTasks = { opened = true }
         let window = controller.makeWindow()
         defer { window.close() }
-        let tabs = try #require(window.contentViewController as? NSTabViewController)
-        tabs.selectedTabViewItemIndex = 3
+        let root = try #require(window.contentView)
         window.layoutIfNeeded()
-        let clipboard = try #require(tabs.tabViewItems[3].viewController?.view)
-        let buttons = descendants(clipboard).compactMap { $0 as? NSButton }
+        let table = try #require(descendants(root).compactMap { $0 as? NSTableView }.first)
+        #expect(table.numberOfRows == 7)
+        let search = try #require(descendants(root).compactMap { $0 as? NSSearchField }.first)
+        search.stringValue = taskText("Clipboard", "Буфер")
+        search.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: search))
+        #expect(table.numberOfRows == 1)
+        window.layoutIfNeeded()
+        let buttons = descendants(root).compactMap { $0 as? NSButton }
         let enabled = buttons.filter { $0.action == NSSelectorFromString("taskShortcutEnabledChanged:") }
         let record = buttons.filter { $0.action == NSSelectorFromString("recordTaskShortcut:") }
         #expect(enabled.count == 2)
@@ -82,6 +87,20 @@ struct ClipboardHistoryWindowTests {
         let open = try #require(buttons.first { $0.action == NSSelectorFromString("openTasksFromSettings") })
         open.performClick(nil)
         #expect(opened)
-        #expect(!window.styleMask.contains(.resizable))
+        #expect(window.styleMask.contains(.resizable))
+        search.stringValue = ""
+        search.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: search))
+        table.selectRowIndexes([3], byExtendingSelection: false)
+        window.layoutIfNeeded()
+        let position = try #require(descendants(root).compactMap { $0 as? NSPopUpButton }.first {
+            $0.action == NSSelectorFromString("caretPanelPositionChanged:")
+        })
+        #expect(table.visibleRect.height >= table.rowHeight * 7)
+        #expect(search.visibleRect.width > 60)
+        let caretCell = try #require(table.view(atColumn: 0, row: 3, makeIfNecessary: true) as? NSTableCellView)
+        #expect(caretCell.textField?.stringValue == taskText("Caret panel", "Плашка у курсора"))
+        #expect(position.numberOfItems == 5)
+        #expect(position.visibleRect.width > 0)
+        #expect(position.visibleRect.height > 0)
     }
 }

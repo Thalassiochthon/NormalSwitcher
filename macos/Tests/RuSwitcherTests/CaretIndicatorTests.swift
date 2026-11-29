@@ -116,6 +116,36 @@ struct CaretIndicatorTests {
         #expect(CaretIndicator.outsideEditorOrigin(selection: nil, editor: editor, size: size, visible: visible) == nil)
     }
 
+    @Test func manualPanelPositionsStayOutsideAMultilineEditor() {
+        let visible = CGRect(x: 0, y: 0, width: 800, height: 500)
+        let editor = CGRect(x: 85, y: 80, width: 630, height: 140)
+        let size = CGSize(width: 81, height: 21)
+        let corners: [(CaretPanelPosition, CGPoint)] = [
+            (.aboveLeft, CGPoint(x: 85, y: 228)),
+            (.aboveRight, CGPoint(x: 634, y: 228)),
+            (.belowLeft, CGPoint(x: 85, y: 51)),
+            (.belowRight, CGPoint(x: 634, y: 51)),
+        ]
+        for (position, expected) in corners {
+            let origin = CaretIndicator.editorCornerOrigin(editor: editor, size: size, visible: visible,
+                                                            preferred: position)
+            #expect(origin == expected)
+        }
+    }
+
+    @Test func manualPanelPositionsUseFreeSpaceAtScreenEdges() {
+        let visible = CGRect(x: -800, y: 0, width: 800, height: 500)
+        let atBottom = CGRect(x: -715, y: 10, width: 650, height: 90)
+        let fullHeight = CGRect(x: -800, y: 0, width: 640, height: 500)
+        let size = CGSize(width: 81, height: 21)
+        #expect(CaretIndicator.editorCornerOrigin(editor: atBottom, size: size, visible: visible,
+                                                  preferred: .belowRight) == CGPoint(x: -146, y: 108))
+        #expect(CaretIndicator.editorCornerOrigin(editor: fullHeight, size: size, visible: visible,
+                                                  preferred: .aboveRight) == CGPoint(x: -152, y: 479))
+        #expect(CaretIndicator.editorCornerOrigin(editor: visible, size: size, visible: visible,
+                                                  preferred: .aboveRight) == nil)
+    }
+
     @Test func usesLogicalEdgesOfAdjacentGlyphsAndRejectsFieldBounds() {
         let glyph = CGRect(x: 140, y: 90, width: 9, height: 18)
         let left = CGRect(x: 140, y: 90, width: 0, height: 18)

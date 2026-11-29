@@ -54,35 +54,22 @@ final class SettingsWindowController {
 
     /// Construct without activating so layout can be exercised with synthetic UI tests.
     func makeWindow() -> NSWindow {
-        let tabs = NSTabViewController()
-        tabs.tabStyle = .toolbar
-        tabs.transitionOptions = []
-        let sections = [
-            (createGeneralTab(), L10n.settingsTabGeneral, "gearshape"),
-            (createHotkeysTab(), L10n.settingsTabHotkeys, "keyboard"),
-            (createAutoCorrectionTab(), L10n.settingsTabExceptions, "character.bubble"),
-            (createClipboardTab(), L10n.settingsTabClipboard, "clipboard"),
-            (createAdvancedTab(), L10n.settingsTabAdvanced, "slider.horizontal.3"),
-            (createAboutTab(), L10n.settingsTabAbout, "info.circle"),
-        ]
-        for (content, title, symbol) in sections {
-            let controller = NSViewController()
-            controller.view = content
-            let item = NSTabViewItem(viewController: controller)
-            item.identifier = symbol
-            item.label = title
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-            tabs.addTabViewItem(item)
-        }
-
+        let navigation = SettingsNavigationController([
+            .init(title: L10n.settingsTabGeneral, symbol: "gearshape", content: createGeneralTab()),
+            .init(title: L10n.settingsTabExceptions, symbol: "character.bubble", content: createAutoCorrectionTab()),
+            .init(title: L10n.settingsTabHotkeys, symbol: "keyboard", content: createHotkeysTab()),
+            .init(title: taskText("Caret panel", "Плашка у курсора"), symbol: "cursorarrow.square", content: createCaretPage()),
+            .init(title: taskText("Clipboard and tasks", "Буфер и задачи"), symbol: "clipboard", content: createClipboardTab()),
+            .init(title: L10n.settingsTabAdvanced, symbol: "slider.horizontal.3", content: createAdvancedTab()),
+            .init(title: L10n.settingsTabAbout, symbol: "info.circle", content: createAboutTab()),
+        ])
         let screenHeight = NSScreen.main?.visibleFrame.height ?? 800
-        let win = NSWindow(contentViewController: tabs)
-        win.styleMask = [.titled, .closable]
-        tabs.title = L10n.settingsTitle
+        let win = NSWindow(contentViewController: navigation)
+        win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         win.title = L10n.settingsTitle
-        win.toolbarStyle = .preference
         win.isReleasedWhenClosed = false
-        win.setContentSize(NSSize(width: 660, height: min(540, max(300, screenHeight - 120))))
+        win.contentMinSize = NSSize(width: 740, height: 350)
+        win.setContentSize(NSSize(width: 860, height: min(590, max(350, screenHeight - 100))))
         win.center()
         return win
     }
@@ -110,7 +97,7 @@ final class SettingsWindowController {
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             content.topAnchor.constraint(equalTo: document.topAnchor, constant: 20),
             content.centerXAnchor.constraint(equalTo: document.centerXAnchor),
-            content.widthAnchor.constraint(equalToConstant: 520),
+            content.widthAnchor.constraint(equalTo: document.widthAnchor, constant: -48),
             content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -20),
         ])
         return scroll
@@ -170,6 +157,53 @@ final class SettingsWindowController {
         return row
     }
 
+    private func card(_ rows: [NSView], heading: String? = nil) -> NSView {
+        var items: [NSView] = []
+        for row in rows {
+            if !items.isEmpty { items.append(NSBox.separator()) }
+            items.append(row)
+        }
+        let stack = settingsStack(items, spacing: 9)
+        let box = NSBox()
+        box.boxType = .custom
+        box.titlePosition = .noTitle
+        box.isTransparent = false
+        box.borderWidth = 1
+        box.borderColor = .quaternaryLabelColor
+        box.cornerRadius = 10
+        box.fillColor = NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(white: 1, alpha: 0.045) : .white
+        }
+        let container = NSView()
+        box.contentView = container
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+        ])
+        guard let heading else { return box }
+        return settingsStack([title(heading), box], spacing: 7)
+    }
+
+    private func toggle(_ name: String, _ enabled: Bool, _ action: Selector,
+                        detail: String? = nil) -> NSView {
+        let control = NSSwitch()
+        control.state = enabled ? .on : .off
+        control.target = self
+        control.action = action
+        control.setAccessibilityLabel(name)
+        var labels: [NSView] = [NSTextField(wrappingLabelWithString: name)]
+        if let detail {
+            labels.append(hint(detail))
+            control.setAccessibilityHelp(detail)
+        }
+        return row(settingsStack(labels, spacing: 3), control)
+    }
+
     private func createGeneralTab() -> NSView {
         let settings = SettingsManager.shared
         let first = popup(#selector(layout1Changed))
@@ -179,16 +213,21 @@ final class SettingsWindowController {
         let language = popup(#selector(languageChanged))
         populateLanguagePopup(language)
         return scrollable([
-            check(L10n.settingsAutoSwitch, settings.autoSwitchEnabled, #selector(autoSwitchChanged(_:))),
-            check(L10n.settingsLaunchAtLogin, settings.launchAtLogin, #selector(launchAtLoginChanged(_:))),
-            NSBox.separator(),
-            title(L10n.settingsGroupLayouts),
-            row(NSTextField(wrappingLabelWithString: L10n.settingsLayout1), first),
-            row(NSTextField(wrappingLabelWithString: L10n.settingsLayout2), second),
-            check(L10n.settingsPerAppLayout, settings.perAppLayout, #selector(perAppLayoutChanged(_:))),
-            layoutSoundSettings(),
-            NSBox.separator(),
-            row(NSTextField(wrappingLabelWithString: L10n.settingsLanguage), language),
+            card([
+                toggle(L10n.settingsAutoSwitch, settings.autoSwitchEnabled, #selector(autoSwitchChanged(_:))),
+                toggle(L10n.settingsLaunchAtLogin, settings.launchAtLogin, #selector(launchAtLoginChanged(_:))),
+                row(NSTextField(wrappingLabelWithString: L10n.settingsLanguage), language),
+            ]),
+            card([
+                row(NSTextField(wrappingLabelWithString: L10n.settingsLayout1), first),
+                row(NSTextField(wrappingLabelWithString: L10n.settingsLayout2), second),
+                toggle(L10n.settingsPerAppLayout, settings.perAppLayout, #selector(perAppLayoutChanged(_:))),
+            ], heading: L10n.settingsGroupLayouts),
+            card([layoutSoundSettings()]),
+            card([
+                toggle(L10n.settingsHideIcon, settings.hideMenuBarIcon, #selector(hideIconChanged(_:)), detail: L10n.settingsHideIconHint),
+                toggle(L10n.menuMonoIcon, settings.monochromeIcon, #selector(monochromeIconChanged(_:))),
+            ], heading: taskText("Menu bar icon", "Значок в строке меню")),
         ])
     }
 
@@ -222,12 +261,12 @@ final class SettingsWindowController {
         ]
         if #available(macOS 15.0, *) {
             extraRows.append(hotkeyRow(.translate, taskText("Translate text", "Перевести текст"),
-                                       hint: taskText("Enable the Translate button in Advanced settings.",
-                                                      "Включите кнопку перевода в расширенных настройках.")))
+                                       hint: taskText("Enable the Translate button in Caret panel settings.",
+                                                      "Включите кнопку перевода в разделе «Плашка у курсора».")))
         }
         let extra = SettingsDisclosure(title: L10n.settingsGroupExtraShortcuts, views: extraRows)
         refreshHotkeyControls()
-        return scrollable([trigger, NSBox.separator(), switchLayout, NSBox.separator(), extra])
+        return scrollable([card([trigger, switchLayout]), card([extra])])
     }
 
     private func hotkeyRow(_ slot: HotkeySlot, _ name: String, hint description: String? = nil) -> NSView {
@@ -411,9 +450,10 @@ final class SettingsWindowController {
             title(L10n.settingsExceptionsAlways), hint(L10n.settingsAlwaysCorrectHint), exceptionView(always),
         ])
         return scrollable([
-            auto, hint(L10n.settingsAutoConvertHint), NSBox.separator(),
-            title(L10n.settingsWordEndKeys), keys, hint(L10n.settingsWordEndHint), NSBox.separator(),
-            packs, hint(L10n.settingsFreqPacksHint), status, edits, exceptions,
+            card([settingsStack([auto, hint(L10n.settingsAutoConvertHint)], spacing: 4)]),
+            card([settingsStack([keys, hint(L10n.settingsWordEndHint)], spacing: 6)], heading: L10n.settingsWordEndKeys),
+            card([settingsStack([packs, hint(L10n.settingsFreqPacksHint), status], spacing: 4)]),
+            card([edits]), card([exceptions]),
         ])
     }
 
@@ -466,43 +506,63 @@ final class SettingsWindowController {
         let tasksHeading = NSTextField(labelWithString: taskText("Tasks", "Задачи"))
         tasksHeading.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         return scrollable([
-            check(L10n.clipboardHistoryEnabled, enabled, #selector(clipboardHistoryChanged(_:))),
-            hint(String(format: L10n.settingsClipboardHistoryLimit, ClipboardHistory.limit)),
-            row(NSTextField(labelWithString: imageLimitTitle), row(value, stepper)),
-            hint(taskText("0 turns off images. Up to 64 MiB of images in total.",
-                          "0 отключает изображения. На все изображения отводится до 64 МиБ.")),
-            row(NSTextField(wrappingLabelWithString: L10n.settingsOpenClipboardHistory), shortcut),
-            NSBox.separator(), persistence, hint(taskText(
-                "History is encrypted on this Mac. Its key is kept in Keychain. Turning this off removes saved history; tasks stay saved.",
-                "История хранится на этом Mac в зашифрованном виде. Ключ — в Связке ключей. При отключении сохранённая история удаляется, задачи остаются.")),
-            NSBox.separator(),
-            row(tasksHeading, button(taskText("Open Tasks", "Открыть задачи"), #selector(openTasksFromSettings))),
-            hint(taskText("Save clipboard text as a task, even when clipboard history is off. Uncheck an action to disable its shortcut.",
-                          "Сохраняйте текст из буфера как задачу, даже если история выключена. Снимите галочку, чтобы отключить сочетание клавиш.")),
-        ] + taskRows)
+            card([
+                settingsStack([check(L10n.clipboardHistoryEnabled, enabled, #selector(clipboardHistoryChanged(_:))),
+                               hint(String(format: L10n.settingsClipboardHistoryLimit, ClipboardHistory.limit))], spacing: 4),
+                row(settingsStack([NSTextField(wrappingLabelWithString: imageLimitTitle),
+                                   hint(taskText("0 turns off images. Up to 64 MiB in total.",
+                                                 "0 отключает изображения. Всего можно хранить до 64 МиБ."))], spacing: 3),
+                    row(value, stepper)),
+                row(NSTextField(wrappingLabelWithString: L10n.settingsOpenClipboardHistory), shortcut),
+                settingsStack([persistence, hint(taskText(
+                    "History is encrypted on this Mac. Its key is kept in Keychain. Turning this off removes saved history; tasks stay saved.",
+                    "История хранится на этом Mac в зашифрованном виде. Ключ — в Связке ключей. При отключении сохранённая история удаляется, задачи остаются."))], spacing: 4),
+            ], heading: L10n.settingsTabClipboard),
+            card([settingsStack([
+                row(tasksHeading, button(taskText("Open Tasks", "Открыть задачи"), #selector(openTasksFromSettings))),
+                hint(taskText("Save clipboard text as a task, even when clipboard history is off. Uncheck an action to disable its shortcut.",
+                              "Сохраняйте текст из буфера как задачу, даже если история выключена. Снимите галочку, чтобы отключить сочетание клавиш.")),
+            ], spacing: 4)] + taskRows),
+        ])
+    }
+
+    private func createCaretPage() -> NSView {
+        let s = SettingsManager.shared
+        let positionLabel = taskText("Panel position", "Положение плашки")
+        let positionPopup = popup(#selector(caretPanelPositionChanged(_:)))
+        let positions: [(CaretPanelPosition, String)] = [
+            (.automatic, taskText("Automatic", "Автоматически")),
+            (.aboveLeft, taskText("Above the field, left", "Над полем слева")),
+            (.aboveRight, taskText("Above the field, right", "Над полем справа")),
+            (.belowLeft, taskText("Below the field, left", "Под полем слева")),
+            (.belowRight, taskText("Below the field, right", "Под полем справа")),
+        ]
+        for (position, title) in positions {
+            positionPopup.addItem(withTitle: title)
+            positionPopup.lastItem?.representedObject = position.rawValue
+        }
+        selectItem(in: positionPopup, matching: s.caretPanelPosition.rawValue)
+        positionPopup.setAccessibilityLabel(positionLabel)
+        var controls = [
+            toggle(taskText("Show the correction panel", "Показывать плашку с исправлением"),
+                   s.caretTools, #selector(caretToolsChanged(_:))),
+            row(NSTextField(wrappingLabelWithString: positionLabel), positionPopup),
+        ]
+        if #available(macOS 15.0, *) {
+            controls.append(toggle(taskText("Show Translate button", "Показывать кнопку перевода"),
+                                   s.caretTranslation, #selector(caretTranslationChanged(_:))))
+        }
+        return scrollable([
+            card(controls, heading: taskText("Correction panel", "Плашка исправления")),
+            card([toggle(taskText("Remember words corrected with the arrow", "Запоминать слова после исправления стрелкой"),
+                         s.caretLearnsCorrections, #selector(caretLearningChanged(_:)))]),
+            card([toggle(L10n.settingsCaretFlag, s.caretFlag, #selector(caretFlagChanged(_:)), detail: L10n.settingsCaretFlagHint)],
+                 heading: taskText("Layout indicator", "Индикатор раскладки")),
+        ])
     }
 
     private func createAdvancedTab() -> NSView {
         let s = SettingsManager.shared
-        var appearanceViews: [NSView] = [
-            check(L10n.settingsHideIcon, s.hideMenuBarIcon, #selector(hideIconChanged(_:))),
-            hint(L10n.settingsHideIconHint),
-            check(L10n.menuMonoIcon, s.monochromeIcon, #selector(monochromeIconChanged(_:))),
-            check(L10n.settingsCaretFlag, s.caretFlag, #selector(caretFlagChanged(_:))),
-            hint(L10n.settingsCaretFlagHint),
-            check(taskText("Keep layout and correction controls at the caret (beta)",
-                           "Показывать плашку с исправлением у курсора (бета)"),
-                  s.caretTools, #selector(caretToolsChanged(_:))),
-            check(taskText("Remember words corrected with the arrow",
-                           "Запоминать слова после исправления стрелкой"),
-                  s.caretLearnsCorrections, #selector(caretLearningChanged(_:))),
-        ]
-        if #available(macOS 15.0, *) {
-            appearanceViews.append(check(taskText("Show Translate on the caret panel (beta)",
-                                                   "Показывать кнопку перевода на плашке у курсора (бета)"),
-                                         s.caretTranslation, #selector(caretTranslationChanged(_:))))
-        }
-        let appearance = SettingsDisclosure(title: L10n.settingsGroupAppearance, views: appearanceViews)
         let manual = SettingsDisclosure(title: L10n.settingsGroupManual, views: [
             check(L10n.settingsSmartConversion, s.smartConversion, #selector(smartConversionChanged(_:))),
             hint(L10n.settingsSmartConversionHint),
@@ -519,10 +579,9 @@ final class SettingsWindowController {
             actions(button(L10n.settingsShowLog, #selector(showLogFile)),
                     button(L10n.settingsSendLog, #selector(sendLogFile))),
         ], expanded: true)
-        var sections: [NSView] = [appearance, manual, diagnostics]
+        var sections: [NSView] = [card([manual]), card([diagnostics])]
         if s.showRemoteDesktopBeta {
-            sections.append(check(L10n.menuRemoteDesktop, s.remoteDesktopMode, #selector(remoteDesktopChanged(_:))))
-            sections.append(hint(L10n.settingsRemoteDesktopHint))
+            sections.append(card([toggle(L10n.menuRemoteDesktop, s.remoteDesktopMode, #selector(remoteDesktopChanged(_:)), detail: L10n.settingsRemoteDesktopHint)]))
         }
         sections.append(actions(button(L10n.settingsQuit, #selector(quitApp))))
         return scrollable(sections)
@@ -547,10 +606,11 @@ final class SettingsWindowController {
 
         let settings = SettingsManager.shared
         return scrollable([
-            brand, NSBox.separator(), title(L10n.settingsGroupUpdates),
+            card([brand]), card([
             check(L10n.settingsCheckUpdates, settings.checkUpdatesEnabled, #selector(checkUpdatesEnabledChanged(_:))),
             check(L10n.settingsBetaChannel, settings.betaChannelEnabled, #selector(betaChannelChanged(_:))),
             hint(L10n.settingsBetaChannelHint),
+            ], heading: L10n.settingsGroupUpdates),
             actions(button(L10n.menuCheckUpdates, #selector(checkUpdates)),
                     button(L10n.settingsOpenGitHub, #selector(openGitHub)),
                     button(L10n.menuShare, #selector(shareApp(_:)))),
@@ -656,7 +716,7 @@ final class SettingsWindowController {
         return response == .alertSecondButtonReturn ? defaultShortcut : captured
     }
 
-    @objc private func hideIconChanged(_ sender: NSButton) {
+    @objc private func hideIconChanged(_ sender: NSSwitch) {
         let hide = sender.state == .on
         if hide {
             // Подтверждение с рецептом возврата — снимает страх «а как я его потом найду».
@@ -784,7 +844,7 @@ final class SettingsWindowController {
         SettingsManager.shared.doubleAutoLayoutSound = sender.state == .on
     }
 
-    @objc private func monochromeIconChanged(_ sender: NSButton) {
+    @objc private func monochromeIconChanged(_ sender: NSSwitch) {
         SettingsManager.shared.monochromeIcon = sender.state == .on
         onMenuBarAppearanceChanged?()
     }
@@ -857,13 +917,13 @@ final class SettingsWindowController {
 
     // MARK: - Actions
 
-    @objc private func autoSwitchChanged(_ sender: NSButton) {
+    @objc private func autoSwitchChanged(_ sender: NSSwitch) {
         let enabled = sender.state == .on
         SettingsManager.shared.autoSwitchEnabled = enabled
         onAutoSwitchChanged?(enabled)
     }
 
-    @objc private func launchAtLoginChanged(_ sender: NSButton) {
+    @objc private func launchAtLoginChanged(_ sender: NSSwitch) {
         SettingsManager.shared.launchAtLogin = sender.state == .on
     }
 
@@ -893,7 +953,7 @@ final class SettingsWindowController {
         refreshLayoutHotkeyTitles()
     }
 
-    @objc private func perAppLayoutChanged(_ sender: NSButton) {
+    @objc private func perAppLayoutChanged(_ sender: NSSwitch) {
         let enabled = sender.state == .on
         SettingsManager.shared.perAppLayout = enabled
         onPerAppLayoutChanged?(enabled)
@@ -970,29 +1030,35 @@ final class SettingsWindowController {
         onAutoConvertChanged?(enabled)
     }
 
-    @objc private func remoteDesktopChanged(_ sender: NSButton) {
+    @objc private func remoteDesktopChanged(_ sender: NSSwitch) {
         let enabled = sender.state == .on
         SettingsManager.shared.remoteDesktopMode = enabled
         onRemoteDesktopChanged?(enabled)
     }
 
-    @objc private func caretFlagChanged(_ sender: NSButton) {
+    @objc private func caretFlagChanged(_ sender: NSSwitch) {
         let enabled = sender.state == .on
         SettingsManager.shared.caretFlag = enabled
         onCaretFlagChanged?(enabled)
     }
 
-    @objc private func caretToolsChanged(_ sender: NSButton) {
+    @objc private func caretToolsChanged(_ sender: NSSwitch) {
         SettingsManager.shared.caretTools = sender.state == .on
         onCaretFlagChanged?(SettingsManager.shared.caretFlag)
     }
 
-    @objc private func caretTranslationChanged(_ sender: NSButton) {
+    @objc private func caretPanelPositionChanged(_ sender: NSPopUpButton) {
+        guard let value = sender.selectedItem?.representedObject as? String,
+              let position = CaretPanelPosition(rawValue: value) else { return }
+        SettingsManager.shared.caretPanelPosition = position
+    }
+
+    @objc private func caretTranslationChanged(_ sender: NSSwitch) {
         SettingsManager.shared.caretTranslation = sender.state == .on
         onCaretFlagChanged?(SettingsManager.shared.caretFlag)
     }
 
-    @objc private func caretLearningChanged(_ sender: NSButton) {
+    @objc private func caretLearningChanged(_ sender: NSSwitch) {
         SettingsManager.shared.caretLearnsCorrections = sender.state == .on
         onCaretFlagChanged?(SettingsManager.shared.caretFlag)
     }
