@@ -140,7 +140,7 @@ final class QuickTasks: ObservableObject {
         guard NSApp.modalWindow == nil else { return }
         _ = loadIfNeeded()
         if panel == nil {
-            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
+            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 410),
                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.hidesOnDeactivate = false
@@ -150,7 +150,7 @@ final class QuickTasks: ObservableObject {
         guard let panel else { return }
         if !panel.isVisible {
             panel.title = taskText("Tasks", "Задачи")
-            panel.contentView = NSHostingView(rootView: QuickTaskList(model: self).frame(width: 480, height: 360))
+            panel.contentView = NSHostingView(rootView: QuickTaskList(model: self).frame(width: 560, height: 410))
         }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -186,28 +186,87 @@ final class QuickTasks: ObservableObject {
     }
 
     @discardableResult
-    func add(_ task: QuickTask) -> Bool {
+    func add(_ task: QuickTask, today: Date = .now) -> Bool {
         guard loadIfNeeded(), !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !tasks.contains(where: { $0.id == task.id }) else { return false }
+        var task = task
+        if let schedule = task.schedule {
+            guard let date = schedule.next(onOrAfter: today) else { return false }
+            task.availableOn = date
+        }
         return save([task] + tasks)
     }
 
     @discardableResult
-    func edit(_ draft: QuickTask) -> Bool {
+    func edit(_ draft: QuickTask, original: QuickTask? = nil, today: Date = .now) -> Bool {
         guard loadIfNeeded(), let index = existingIndex(draft.id) else { return false }
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return false }
         var updated = tasks
         updated[index].title = title
         updated[index].text = draft.text
+        if original == nil || draft.label != original?.label { updated[index].label = draft.label }
+        if !updated[index].completed {
+            let baseline = original ?? updated[index]
+            if draft.schedule != baseline.schedule {
+                if let schedule = draft.schedule {
+                    guard let date = schedule.next(onOrAfter: today) else { return false }
+                    updated[index].availableOn = date
+                } else {
+                    updated[index].availableOn = draft.availableOn
+                }
+                updated[index].schedule = draft.schedule
+            } else if draft.availableOn != baseline.availableOn {
+                updated[index].availableOn = draft.availableOn
+            }
+        }
         return save(updated)
     }
 
     @discardableResult
-    func setCompleted(_ id: UUID, to completed: Bool) -> Bool {
+    func setCompleted(_ id: UUID, to completed: Bool, today: Date = .now) -> Bool {
         guard loadIfNeeded(), let index = existingIndex(id) else { return false }
         var updated = tasks
-        updated[index].completed = completed
+        let task = updated[index]
+        guard task.completedOccurrenceOn == nil else { return false }
+        if completed && task.isDeferred(on: today) { return false }
+        if completed, !task.completed, let schedule = task.schedule {
+            guard let following = schedule.next(after: today) else { return false }
+            var record = task
+            record.id = UUID()
+            record.completed = true
+            record.completedOccurrenceOn = today
+            record.schedule = nil
+            record.availableOn = nil
+            updated.insert(record, at: 0)
+            updated[index + 1].availableOn = following
+        } else {
+            updated[index].completed = completed
+        }
+        return save(updated)
+    }
+
+    @discardableResult
+    func deferTask(_ id: UUID, until date: Date?, today: Date = .now) -> Bool {
+        guard loadIfNeeded(), let index = existingIndex(id), !tasks[index].completed else { return false }
+        var updated = tasks
+        updated[index].availableOn = date.map { QuickTaskSchedule.calendar.startOfDay(for: $0) }
+        if let date, QuickTaskSchedule.calendar.isDate(date, inSameDayAs: today) {
+            updated[index].availableOn = nil
+        }
+        return save(updated)
+    }
+
+    @discardableResult
+    func move(_ id: UUID, relativeTo targetID: UUID, after: Bool = false, today: Date = .now) -> Bool {
+        guard loadIfNeeded(), id != targetID, let index = existingIndex(id),
+              let target = tasks.firstIndex(where: { $0.id == targetID }),
+              !tasks[index].completed, !tasks[target].completed,
+              !tasks[index].isDeferred(on: today), !tasks[target].isDeferred(on: today)
+        else { return false }
+        var updated = tasks
+        let task = updated.remove(at: index)
+        updated.insert(task, at: target - (index < target ? 1 : 0) + (after ? 1 : 0))
         return save(updated)
     }
 

@@ -165,4 +165,81 @@ struct QuickTaskTests {
         }
     }
 
+    private func day(_ day: Int, month: Int = 11, year: Int = 2026) throws -> Date {
+        try #require(QuickTaskSchedule.calendar.date(from: DateComponents(year: year, month: month, day: day)))
+    }
+
+    @Test func priorTaskDecodesWithoutSchedulingFields() throws {
+        let id = UUID()
+        let encoded = Data("""
+        {"id":"\(id)","title":"Existing","text":"Original notes","completed":false}
+        """.utf8)
+        let task = try JSONDecoder().decode(QuickTask.self, from: encoded)
+        #expect(task.id == id)
+        #expect(task.label == nil && task.schedule == nil && task.availableOn == nil)
+        #expect(!task.isDeferred(on: .now))
+    }
+
+    @Test func postponingOneOccurrencePreservesScheduleAndHistory() throws {
+        try withStore { url, key, store in
+            let model = QuickTasks(store: store)
+            let monday = try day(30)
+            let tuesday = try day(1, month: 12)
+            let thursday = try day(3, month: 12)
+            let nextMonday = try day(7, month: 12)
+            var task = QuickTask(text: "Orders")
+            task.label = .init(tint: .blue, name: "TechBuy")
+            task.schedule = .init(frequency: .weekly, start: monday, weekdays: [2, 5])
+            #expect(model.add(task, today: monday))
+            #expect(model.deferTask(task.id, until: tuesday, today: monday))
+            let draft = try #require(model.tasks.first)
+            #expect(draft.isDeferred(on: monday))
+            #expect(!draft.isDeferred(on: tuesday))
+            #expect(draft.schedule == task.schedule)
+            // Editing from a stale sheet must preserve a newer deferral.
+            #expect(model.deferTask(task.id, until: thursday, today: monday))
+            var renamed = draft
+            renamed.title = "New orders"
+            #expect(model.edit(renamed, original: draft, today: monday))
+            #expect(model.tasks.first?.availableOn == thursday)
+            #expect(model.setCompleted(task.id, to: true, today: thursday))
+            #expect(model.tasks.count == 2)
+            #expect(model.tasks.first?.completedOccurrenceOn == thursday)
+            #expect(model.tasks.last?.availableOn == nextMonday)
+            #expect(model.tasks.last?.label == task.label)
+            #expect(model.tasks.last?.schedule == task.schedule)
+            #expect(try QuickTaskStore(file: url, key: { _ in key }).load() == model.tasks)
+        }
+    }
+
+    @Test func intervalsAndMonthEndKeepOriginalAnchor() throws {
+        let january = try day(31, month: 1, year: 2027)
+        let february = try day(28, month: 2, year: 2027)
+        let march = try day(31, month: 3, year: 2027)
+        let monthly = QuickTaskSchedule(frequency: .monthly, start: january)
+        #expect(monthly.next(after: january) == february)
+        #expect(monthly.next(after: february) == march)
+
+        let monday = try day(30)
+        let thursday = try day(3, month: 12)
+        let next = try day(14, month: 12)
+        let weekly = QuickTaskSchedule(frequency: .weekly, start: monday, weekInterval: 2, weekdays: [2, 5])
+        #expect(weekly.next(after: monday) == thursday)
+        #expect(weekly.next(after: thursday) == next)
+    }
+
+    @Test func reorderingPersistsWithExistingTasks() throws {
+        try withStore { url, key, store in
+            let model = QuickTasks(store: store)
+            let first = QuickTask(text: "First"), second = QuickTask(text: "Second"), third = QuickTask(text: "Third")
+            #expect(model.add(first))
+            #expect(model.add(second))
+            #expect(model.add(third))
+            #expect(model.move(first.id, relativeTo: third.id))
+            #expect(model.move(first.id, relativeTo: second.id, after: true))
+            let persisted = try QuickTaskStore(file: url, key: { _ in key }).load()
+            #expect(persisted == [third, second, first])
+        }
+    }
+
 }

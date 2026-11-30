@@ -6,6 +6,15 @@ struct QuickTask: Codable, Identifiable, Equatable {
     var title: String
     var text: String
     var completed = false
+    var label: QuickTaskLabel?
+    var schedule: QuickTaskSchedule?
+    var availableOn: Date?
+    var completedOccurrenceOn: Date?
+
+    func isDeferred(on date: Date) -> Bool {
+        guard !completed, let availableOn else { return false }
+        return !QuickTaskSchedule.calendar.isDate(availableOn, inSameDayAs: date) && availableOn > date
+    }
 
     var detailPreview: String {
         let lines = text.prefix(512).split(whereSeparator: \.isNewline)
