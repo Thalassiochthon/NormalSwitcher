@@ -1,9 +1,9 @@
 {
-  "version": "1.2.0z",
-  "build": "102",
+  "version": "1.2.1a",
+  "build": "103",
   "dev": "",
-  "notes": "В настройках появилось боковое меню с поиском по разделам. В разделе «Плашка у курсора» можно выбрать её положение над полем ввода или под ним, слева или справа.",
-  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.0z",
-  "sha256": "790e7b5a0ecaaf8139eef9d151ace8c83b197ec19f07c3361647bb32cf5c5846",
-  "source_commit": "597ddf0187ac57a0817671f29b7c6ae0215a41ae"
+  "notes": "В «Задачах» теперь можно менять порядок перетаскиванием, добавлять цветные метки, откладывать задачи и задавать расписание повторов. Для быстрой записи по-прежнему достаточно названия.",
+  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1a",
+  "sha256": "27ef927acced753625933ddc9ae4bd6e3918cc6c498a5265be0ee0514e7d25c7",
+  "source_commit": "48b973fd53639793f3a94855261242177f5bb160"
 }
