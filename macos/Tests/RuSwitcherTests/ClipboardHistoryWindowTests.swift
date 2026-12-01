@@ -84,6 +84,28 @@ struct ClipboardHistoryWindowTests {
         let record = buttons.filter { $0.action == NSSelectorFromString("recordTaskShortcut:") }
         #expect(enabled.count == 2)
         #expect(record.count == 2)
+        let badge = try #require(buttons.first { $0.action == NSSelectorFromString("assistantBadgeChanged:") })
+        let card = try #require(buttons.first { $0.action == NSSelectorFromString("assistantCardChanged:") })
+        let preview = try #require(buttons.first { $0.action == NSSelectorFromString("previewCard") })
+        let settings = SettingsManager.shared
+        let savedBadge = settings.assistantBadge
+        let savedCard = settings.assistantCard
+        defer { settings.assistantBadge = savedBadge; settings.assistantCard = savedCard }
+        var previewed = false
+        controller.previewAssistantCard = { previewed = true }
+        for badgeOn in [false, true] {
+            for cardOn in [false, true] {
+                badge.state = badgeOn ? .on : .off
+                card.state = cardOn ? .on : .off
+                _ = badge.sendAction(badge.action, to: badge.target)
+                _ = card.sendAction(card.action, to: card.target)
+                #expect(settings.assistantBadge == badgeOn)
+                #expect(settings.assistantCard == cardOn)
+                #expect(preview.isEnabled == cardOn)
+            }
+        }
+        preview.performClick(nil)
+        #expect(previewed)
         let open = try #require(buttons.first { $0.action == NSSelectorFromString("openTasksFromSettings") })
         open.performClick(nil)
         #expect(opened)

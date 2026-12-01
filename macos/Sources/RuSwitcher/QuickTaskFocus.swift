@@ -8,6 +8,12 @@ struct QuickTaskFocusSession: Identifiable {
         remaining = tasks.filter { !$0.completed && !$0.isDeferred(on: today) }.map(\.id)[...]
     }
 
+    mutating func prioritize(_ id: UUID) {
+        guard let index = remaining.firstIndex(of: id) else { return }
+        remaining.remove(at: index)
+        remaining.insert(id, at: remaining.startIndex)
+    }
+
     var isEmpty: Bool { remaining.isEmpty }
 
     func current(in tasks: [QuickTask], today: Date) -> QuickTask? {

@@ -403,6 +403,21 @@ final class SettingsManager: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Keys.frequencyPacksChecked) }
     }
 
+    var assistantBadge: Bool {
+        get { defaults.bool(forKey: "assistant.caretBadge") }
+        set { defaults.set(newValue, forKey: "assistant.caretBadge") }
+    }
+
+    var assistantCard: Bool {
+        get { defaults.bool(forKey: "assistant.menuCard") }
+        set { defaults.set(newValue, forKey: "assistant.menuCard") }
+    }
+
+    var lastAssistantCard: Date? {
+        get { defaults.object(forKey: "assistant.lastMenuCard") as? Date }
+        set { defaults.set(newValue, forKey: "assistant.lastMenuCard") }
+    }
+
     var caretTools: Bool {
         get { defaults.bool(forKey: Keys.caretTools) }
         set { defaults.set(newValue, forKey: Keys.caretTools) }

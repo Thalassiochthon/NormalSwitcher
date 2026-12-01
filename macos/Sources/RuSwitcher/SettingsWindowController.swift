@@ -34,6 +34,9 @@ final class SettingsWindowController {
     var taskShortcutAvailable: ((TaskShortcut) -> Bool)?
     var onTaskShortcutChanged: ((TaskShortcut, ClipboardHistoryShortcut) -> Bool)?
     var onTaskShortcutEnabled: ((TaskShortcut, Bool) -> Bool)?
+    var onAssistantChanged: (() -> Void)?
+    var previewAssistantCard: (() -> Void)?
+    private weak var previewCardButton: NSButton?
     var onOpenTasks: (() -> Void)?
     private var taskShortcutButtons: [TaskShortcut: NSButton] = [:]
     var onClipboardHistoryChanged: (() -> Void)?
@@ -503,6 +506,9 @@ final class SettingsWindowController {
             enabled.tag = Int(action.rawValue)
             return row(enabled, shortcutButton)
         }
+        let preview = button(taskText("Preview card", "Показать пример"), #selector(previewCard))
+        preview.isEnabled = settings.assistantCard
+        previewCardButton = preview
         let tasksHeading = NSTextField(labelWithString: taskText("Tasks", "Задачи"))
         tasksHeading.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         return scrollable([
@@ -523,6 +529,15 @@ final class SettingsWindowController {
                 hint(taskText("Save clipboard text as a task, even when clipboard history is off. Uncheck an action to disable its shortcut.",
                               "Сохраняйте текст из буфера как задачу, даже если история выключена. Снимите галочку, чтобы отключить сочетание клавиш.")),
             ], spacing: 4)] + taskRows),
+            card([
+                check(taskText("Task icon beside the input language", "Значок задач рядом с языком"),
+                      settings.assistantBadge, #selector(assistantBadgeChanged(_:))),
+                check(taskText("Suggestion near the menu bar", "Подсказка у строки меню"),
+                      settings.assistantCard, #selector(assistantCardChanged(_:))),
+                hint(taskText("Click the icon for the next task. The card appears up to once a day after switching apps when there are active tasks. You can enable both.",
+                              "Значок открывает ближайшую задачу. Карточка появляется до одного раза в день при смене приложения, если есть активные задачи. Можно включить оба варианта.")),
+                preview,
+            ], heading: taskText("Task assistant", "Ассистент задач")),
         ])
     }
 
@@ -658,6 +673,19 @@ final class SettingsWindowController {
         return taskShortcutAvailable?(action) == true ? title :
             title + taskText(" (Unavailable)", " (недоступно)")
     }
+
+    @objc private func assistantBadgeChanged(_ sender: NSButton) {
+        SettingsManager.shared.assistantBadge = sender.state == .on
+        onAssistantChanged?()
+    }
+
+    @objc private func assistantCardChanged(_ sender: NSButton) {
+        SettingsManager.shared.assistantCard = sender.state == .on
+        previewCardButton?.isEnabled = sender.state == .on
+        onAssistantChanged?()
+    }
+
+    @objc private func previewCard() { previewAssistantCard?() }
 
     @objc private func openTasksFromSettings() { onOpenTasks?() }
 

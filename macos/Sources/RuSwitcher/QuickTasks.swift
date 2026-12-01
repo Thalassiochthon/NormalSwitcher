@@ -136,7 +136,12 @@ final class QuickTasks: ObservableObject {
 
     func isAvailable(_ action: TaskShortcut) -> Bool { hotkeys[action] != nil }
 
-    func show() {
+    func assistantSuggestion() -> QuickTask? {
+        guard panel?.isVisible != true, loadIfNeeded() else { return nil }
+        return tasks.first { !$0.completed && !$0.isDeferred(on: .now) }
+    }
+
+    func show(openNext: Bool = false, suggestedID: UUID? = nil) {
         guard NSApp.modalWindow == nil else { return }
         _ = loadIfNeeded()
         if panel == nil {
@@ -150,7 +155,7 @@ final class QuickTasks: ObservableObject {
         guard let panel else { return }
         if !panel.isVisible {
             panel.title = taskText("Tasks", "Задачи")
-            panel.contentView = NSHostingView(rootView: QuickTaskList(model: self).frame(width: 560, height: 410))
+            panel.contentView = NSHostingView(rootView: QuickTaskList(model: self, openNext: openNext, suggestedID: suggestedID).frame(width: 560, height: 410))
         }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)

@@ -19,6 +19,9 @@ final class CaretIndicator: NSObject {
     private let panel: NSPanel
     private let label: NSTextField
     private let correctionButton: NSButton
+    private let assistantButton = CaretControlButton(frame: .zero)
+    private var showsCorrection = false
+    var onOpenTask: () -> Void = {}
     private let translationButton: NSButton
     private var showsTranslation = false
     private var translationPopover: NSPopover?
@@ -88,7 +91,14 @@ final class CaretIndicator: NSObject {
         translationButton.action = #selector(translate)
         translationButton.isHidden = true
         translationButton.widthAnchor.constraint(equalToConstant: 25).isActive = true
-        let row = NSStackView(views: [label, correctionButton, translationButton])
+        assistantButton.image = NSImage(systemSymbolName: "checklist", accessibilityDescription: nil)
+        assistantButton.controlSize = .small
+        assistantButton.isBordered = false
+        assistantButton.target = self
+        assistantButton.action = #selector(openTask)
+        assistantButton.widthAnchor.constraint(equalToConstant: 19).isActive = true
+        assistantButton.isHidden = true
+        let row = NSStackView(views: [label, correctionButton, translationButton, assistantButton])
         row.orientation = .horizontal
         row.spacing = 2
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -100,7 +110,17 @@ final class CaretIndicator: NSObject {
         ])
     }
 
-    func configure(persistent enabled: Bool, learnsCorrections: Bool, showsTranslation: Bool = false) {
+    @objc private func openTask() { onOpenTask() }
+
+    func configure(persistent tools: Bool, learnsCorrections: Bool, showsTranslation: Bool = false,
+                   assistantBadge: Bool = false) {
+        showsCorrection = tools
+        let enabled = tools || assistantBadge
+        assistantButton.isHidden = !assistantBadge
+        let assistantTitle = taskText("Open the next task", "Открыть ближайшую задачу")
+        assistantButton.toolTip = assistantTitle
+        assistantButton.setAccessibilityLabel(assistantTitle)
+        panel.ignoresMouseEvents = true
         let title = learnsCorrections
             ? taskText("Correct and remember the last word", "Исправить и запомнить последнее слово")
             : taskText("Correct the last word", "Исправить последнее слово")
@@ -110,7 +130,7 @@ final class CaretIndicator: NSObject {
         translationButton.toolTip = translateTitle
         translationButton.setAccessibilityLabel(translateTitle)
         if #available(macOS 15.0, *) {
-            self.showsTranslation = enabled && showsTranslation
+            self.showsTranslation = tools && showsTranslation
         }
         if !self.showsTranslation { closeTranslation() }
         guard enabled != persistent else {
@@ -133,7 +153,7 @@ final class CaretIndicator: NSObject {
 
     func hitControl() -> Bool {
         guard persistent, visible else { return false }
-        return [correctionButton, translationButton].contains { button in
+        return [correctionButton, translationButton, assistantButton].contains { button in
             !button.isHidden && button.isEnabled
                 && panel.convertToScreen(button.convert(button.bounds, to: nil)).contains(NSEvent.mouseLocation)
         }
@@ -208,7 +228,7 @@ final class CaretIndicator: NSObject {
     @objc private func correctLastWord() {
         onCorrect()
         correctionButton.isEnabled = false
-        panel.ignoresMouseEvents = !showsTranslation
+        panel.ignoresMouseEvents = !showsTranslation && assistantButton.isHidden
     }
 
     func indicateRememberedWord() {
@@ -264,11 +284,11 @@ final class CaretIndicator: NSObject {
         label.stringValue = name
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
-        correctionButton.isHidden = !persistent
-        correctionButton.isEnabled = persistent && canCorrect()
+        correctionButton.isHidden = !showsCorrection
+        correctionButton.isEnabled = showsCorrection && canCorrect()
         let labelWidth = min(130, max(18, ceil(label.intrinsicContentSize.width)))
         translationButton.isHidden = !showsTranslation
-        let controlsWidth: CGFloat = (persistent ? 34 : 12) + (showsTranslation ? 27 : 0)
+        let controlsWidth: CGFloat = (showsCorrection ? 34 : 12) + (showsTranslation ? 27 : 0) + (assistantButton.isHidden ? 0 : 21)
         let size = NSSize(width: labelWidth + controlsWidth, height: persistent ? 21 : 19)
         if panel.frame.size != size { panel.setContentSize(size) }
         let rtl = Locale.Language(identifier: languageCode ?? "und").characterDirection == .rightToLeft
@@ -309,7 +329,7 @@ final class CaretIndicator: NSObject {
                     return
                 }
             }
-            panel.ignoresMouseEvents = !correctionButton.isEnabled && !showsTranslation
+            panel.ignoresMouseEvents = !correctionButton.isEnabled && !showsTranslation && assistantButton.isHidden
             panel.alphaValue = panel.frame.contains(NSEvent.mouseLocation) ? 0.92 : 0.68
             if !panel.isVisible { panel.orderFrontRegardless() }
             visible = true

@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastEditorFailure: (pid: pid_t, time: TimeInterval, reason: String)?
     private lazy var clipboardHistory = ClipboardHistory(converter: textConverter, keyboardMonitor: keyboardMonitor)
     private let quickTasks = QuickTasks()
+    private let assistantCard = TaskAssistantCard()
+    private var pendingAssistantCard: DispatchWorkItem?
     private let settingsController = SettingsWindowController()
     private let perAppLayoutManager = PerAppLayoutManager()
     private var permissionCheckTimer: Timer?
@@ -154,6 +156,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.rebuildMenu()
             return changed
         }
+        settingsController.onAssistantChanged = { [weak self] in
+            self?.syncCaretIndicator()
+            if !SettingsManager.shared.assistantCard {
+                self?.pendingAssistantCard?.cancel()
+                self?.assistantCard.close()
+            }
+        }
+        settingsController.previewAssistantCard = { [weak self] in self?.showAssistantCard(preview: true) }
         settingsController.onOpenTasks = { [weak self] in self?.quickTasks.show() }
         settingsController.onClipboardHistoryShortcutChanged = { [weak self] shortcut in
             guard let self else { return false }
@@ -698,7 +708,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func showAssistantCard(preview: Bool) {
+        let settings = SettingsManager.shared
+        guard settings.assistantCard, NSApp.modalWindow == nil, !AutoSwitchPolicy.secureInputActive else { return }
+        if !preview {
+            guard TaskAssistantCard.isDue(lastShown: settings.lastAssistantCard),
+                  let front = NSWorkspace.shared.frontmostApplication, front.activationPolicy == .regular,
+                  front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                  !AutoSwitchPolicy.isDeniedApp(front.bundleIdentifier),
+                  !AutoSwitchPolicy.shouldDeferToRemoteClient,
+                  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) >= 1.5 else { return }
+        }
+        let suggestion = quickTasks.assistantSuggestion()
+        guard preview || suggestion != nil else { return }
+        let anchor = statusItem.isVisible ? statusItem.button?.window : nil
+        if assistantCard.show(title: suggestion?.title, anchor: anchor, open: { [weak self] in
+            self?.quickTasks.show(openNext: true, suggestedID: suggestion?.id)
+        }), !preview {
+            settings.lastAssistantCard = .now
+        }
+    }
+
     @objc private func editorContextChanged() {
+        pendingAssistantCard?.cancel()
+        if SettingsManager.shared.assistantCard, TaskAssistantCard.isDue(lastShown: SettingsManager.shared.lastAssistantCard) {
+            let item = DispatchWorkItem { [weak self] in self?.showAssistantCard(preview: false) }
+            pendingAssistantCard = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
+        }
         keyboardMonitor.resetInputTracking()
         lastEditorFailure = nil
         if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
@@ -1357,10 +1394,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// только когда фича включена И мониторинг запущен (нужны разрешения).
     private func syncCaretIndicator() {
         let settings = SettingsManager.shared
-        keyboardMonitor.caretFlagEnabled = settings.caretFlag || settings.caretTools
+        keyboardMonitor.caretFlagEnabled = settings.caretFlag || settings.caretTools || settings.assistantBadge
         if keyboardMonitor.caretFlagEnabled, monitoringActive {
             if caretIndicator == nil {
                 let indicator = CaretIndicator()
+                indicator.onOpenTask = { [weak self] in
+                    self?.assistantCard.close()
+                    self?.quickTasks.show(openNext: true)
+                }
                 indicator.canCorrect = { [weak self] in self?.keyboardMonitor.caretWord() != nil }
                 indicator.resolvedEditor = { [weak self] in self?.textConverter.verifiedEditorForCaret(pid: $0) }
                 indicator.translationInput = { [weak self] in self?.caretTranslationInput() }
@@ -1376,7 +1417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             caretIndicator?.configure(persistent: settings.caretTools,
                                       learnsCorrections: settings.caretLearnsCorrections,
-                                      showsTranslation: settings.caretTranslation)
+                                      showsTranslation: settings.caretTranslation, assistantBadge: settings.assistantBadge)
         } else {
             keyboardMonitor.caretControlHitTest = nil
             caretIndicator?.teardown()
@@ -1617,6 +1658,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         iconRefreshTimer?.invalidate()
         clipboardHistory.stop()
+        pendingAssistantCard?.cancel()
+        assistantCard.close()
         quickTasks.stop()
         // Не теряем буфер обмена в 2-секундном окне отложенного восстановления
         // (актуально и при само-обновлении, которое завершает процесс).

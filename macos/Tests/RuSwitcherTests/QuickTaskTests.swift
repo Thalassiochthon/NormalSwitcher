@@ -242,6 +242,30 @@ struct QuickTaskTests {
         }
     }
 
+    @Test func assistantCardRespectsTheLocalDayAndKeepsItsSuggestedTask() throws {
+        let today = try day(30)
+        let calendar = QuickTaskSchedule.calendar
+        #expect(TaskAssistantCard.isDue(lastShown: nil, now: today, calendar: calendar))
+        #expect(!TaskAssistantCard.isDue(lastShown: today, now: today.addingTimeInterval(60), calendar: calendar))
+        #expect(TaskAssistantCard.isDue(lastShown: today, now: try day(1, month: 12), calendar: calendar))
+        try withStore { _, _, store in
+            let model = QuickTasks(store: store)
+            #expect(model.assistantSuggestion() == nil)
+            let first = QuickTask(text: "Suggested")
+            let incoming = QuickTask(text: "Just captured")
+            #expect(model.add(first))
+            #expect(model.assistantSuggestion()?.id == first.id)
+            #expect(model.add(incoming))
+            var session = QuickTaskFocusSession(tasks: model.tasks, today: .now)
+            session.prioritize(first.id)
+            #expect(session.current(in: model.tasks, today: .now)?.id == first.id)
+            session.advance(past: first.id)
+            #expect(session.current(in: model.tasks, today: .now)?.id == incoming.id)
+            #expect(model.setCompleted(incoming.id, to: true))
+            #expect(model.assistantSuggestion()?.id == first.id)
+        }
+    }
+
     @Test func focusSessionSkipsOnlyForThisRoundAndCompletesRecurringTask() throws {
         try withStore { _, _, store in
             let model = QuickTasks(store: store)

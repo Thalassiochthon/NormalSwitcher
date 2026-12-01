@@ -34,6 +34,15 @@ struct QuickTaskList: View {
     @State private var focusSession: QuickTaskFocusSession?
     @State private var dropTarget: UUID?
 
+    init(model: QuickTasks, openNext: Bool = false, suggestedID: UUID? = nil) {
+        self.model = model
+        if openNext {
+            var session = QuickTaskFocusSession(tasks: model.tasks, today: .now)
+            if let suggestedID { session.prioritize(suggestedID) }
+            _focusSession = State(initialValue: session.isEmpty ? nil : session)
+        }
+    }
+
     private var visibleTasks: [QuickTask] {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered = model.tasks.filter { task in
