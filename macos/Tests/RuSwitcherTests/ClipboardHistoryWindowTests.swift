@@ -73,13 +73,21 @@ struct ClipboardHistoryWindowTests {
         let root = try #require(window.contentView)
         window.layoutIfNeeded()
         let table = try #require(descendants(root).compactMap { $0 as? NSTableView }.first)
-        #expect(table.numberOfRows == 7)
+        #expect(table.numberOfRows == 8)
         let search = try #require(descendants(root).compactMap { $0 as? NSSearchField }.first)
-        search.stringValue = taskText("Clipboard", "Буфер")
+        search.stringValue = L10n.settingsTabClipboard
+        search.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: search))
+        #expect(table.numberOfRows == 1)
+        window.layoutIfNeeded()
+        let clipboardButtons = descendants(root).compactMap { $0 as? NSButton }
+        #expect(clipboardButtons.contains { $0.action == NSSelectorFromString("clipboardHistoryChanged:") })
+        #expect(!clipboardButtons.contains { $0.action == NSSelectorFromString("openTasksFromSettings") })
+        search.stringValue = taskText("Tasks", "Задачи")
         search.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: search))
         #expect(table.numberOfRows == 1)
         window.layoutIfNeeded()
         let buttons = descendants(root).compactMap { $0 as? NSButton }
+        #expect(!buttons.contains { $0.action == NSSelectorFromString("clipboardHistoryChanged:") })
         let enabled = buttons.filter { $0.action == NSSelectorFromString("taskShortcutEnabledChanged:") }
         let record = buttons.filter { $0.action == NSSelectorFromString("recordTaskShortcut:") }
         #expect(enabled.count == 2)
@@ -121,6 +129,21 @@ struct ClipboardHistoryWindowTests {
         #expect(search.visibleRect.width > 60)
         let caretCell = try #require(table.view(atColumn: 0, row: 3, makeIfNecessary: true) as? NSTableCellView)
         #expect(caretCell.textField?.stringValue == taskText("Caret panel", "Плашка у курсора"))
+        let picker = try #require(descendants(root).compactMap { $0 as? NSSegmentedControl }.first {
+            $0.action == NSSelectorFromString("caretThemeChanged:")
+        })
+        let sample = try #require(descendants(root).compactMap { $0 as? CaretBadgeView }.first)
+        let savedTheme = settings.caretPanelTheme
+        defer { settings.caretPanelTheme = savedTheme }
+        var updates = 0
+        controller.onCaretFlagChanged = { _ in updates += 1 }
+        for (index, theme) in CaretPanelTheme.allCases.enumerated() {
+            picker.selectedSegment = index
+            _ = picker.sendAction(picker.action, to: picker.target)
+            #expect(settings.caretPanelTheme == theme)
+            #expect(sample.theme == theme)
+        }
+        #expect(updates == 3)
         #expect(position.numberOfItems == 5)
         #expect(position.visibleRect.width > 0)
         #expect(position.visibleRect.height > 0)

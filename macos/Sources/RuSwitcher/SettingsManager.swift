@@ -423,6 +423,11 @@ final class SettingsManager: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Keys.caretTools) }
     }
 
+    var caretPanelTheme: CaretPanelTheme {
+        get { defaults.string(forKey: "caret.panelTheme").flatMap(CaretPanelTheme.init(rawValue:)) ?? .system }
+        set { defaults.set(newValue.rawValue, forKey: "caret.panelTheme") }
+    }
+
     var caretPanelPosition: CaretPanelPosition {
         get { defaults.string(forKey: Keys.caretPanelPosition).flatMap(CaretPanelPosition.init(rawValue:)) ?? .automatic }
         set { defaults.set(newValue.rawValue, forKey: Keys.caretPanelPosition) }

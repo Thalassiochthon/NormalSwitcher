@@ -36,6 +36,7 @@ final class SettingsWindowController {
     var onTaskShortcutEnabled: ((TaskShortcut, Bool) -> Bool)?
     var onAssistantChanged: (() -> Void)?
     var previewAssistantCard: (() -> Void)?
+    private weak var caretThemePreview: CaretBadgeView?
     private weak var previewCardButton: NSButton?
     var onOpenTasks: (() -> Void)?
     private var taskShortcutButtons: [TaskShortcut: NSButton] = [:]
@@ -62,7 +63,8 @@ final class SettingsWindowController {
             .init(title: L10n.settingsTabExceptions, symbol: "character.bubble", content: createAutoCorrectionTab()),
             .init(title: L10n.settingsTabHotkeys, symbol: "keyboard", content: createHotkeysTab()),
             .init(title: taskText("Caret panel", "Плашка у курсора"), symbol: "cursorarrow.square", content: createCaretPage()),
-            .init(title: taskText("Clipboard and tasks", "Буфер и задачи"), symbol: "clipboard", content: createClipboardTab()),
+            .init(title: L10n.settingsTabClipboard, symbol: "clipboard", content: createClipboardTab()),
+            .init(title: taskText("Tasks", "Задачи"), symbol: "checklist", content: createTasksTab()),
             .init(title: L10n.settingsTabAdvanced, symbol: "slider.horizontal.3", content: createAdvancedTab()),
             .init(title: L10n.settingsTabAbout, symbol: "info.circle", content: createAboutTab()),
         ])
@@ -496,6 +498,24 @@ final class SettingsWindowController {
         stepper.action = #selector(clipboardImageLimitChanged(_:))
         stepper.setAccessibilityLabel(imageLimitTitle)
         imageLimitStepper = stepper
+        return scrollable([
+            card([
+                settingsStack([check(L10n.clipboardHistoryEnabled, enabled, #selector(clipboardHistoryChanged(_:))),
+                               hint(String(format: L10n.settingsClipboardHistoryLimit, ClipboardHistory.limit))], spacing: 4),
+                row(settingsStack([NSTextField(wrappingLabelWithString: imageLimitTitle),
+                                   hint(taskText("0 turns off images. Up to 64 MiB in total.",
+                                                 "0 отключает изображения. Всего можно хранить до 64 МиБ."))], spacing: 3),
+                    row(value, stepper)),
+                row(NSTextField(wrappingLabelWithString: L10n.settingsOpenClipboardHistory), shortcut),
+                settingsStack([persistence, hint(taskText(
+                    "History is encrypted on this Mac. Its key is kept in Keychain. Turning this off removes saved history; tasks stay saved.",
+                    "История хранится на этом Mac в зашифрованном виде. Ключ — в Связке ключей. При отключении сохранённая история удаляется, задачи остаются."))], spacing: 4),
+            ]),
+        ])
+    }
+
+    private func createTasksTab() -> NSView {
+        let settings = SettingsManager.shared
         taskShortcutButtons.removeAll()
         let taskRows = TaskShortcut.allCases.map { action in
             let shortcutButton = button(taskShortcutTitle(action), #selector(recordTaskShortcut(_:)))
@@ -512,18 +532,6 @@ final class SettingsWindowController {
         let tasksHeading = NSTextField(labelWithString: taskText("Tasks", "Задачи"))
         tasksHeading.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         return scrollable([
-            card([
-                settingsStack([check(L10n.clipboardHistoryEnabled, enabled, #selector(clipboardHistoryChanged(_:))),
-                               hint(String(format: L10n.settingsClipboardHistoryLimit, ClipboardHistory.limit))], spacing: 4),
-                row(settingsStack([NSTextField(wrappingLabelWithString: imageLimitTitle),
-                                   hint(taskText("0 turns off images. Up to 64 MiB in total.",
-                                                 "0 отключает изображения. Всего можно хранить до 64 МиБ."))], spacing: 3),
-                    row(value, stepper)),
-                row(NSTextField(wrappingLabelWithString: L10n.settingsOpenClipboardHistory), shortcut),
-                settingsStack([persistence, hint(taskText(
-                    "History is encrypted on this Mac. Its key is kept in Keychain. Turning this off removes saved history; tasks stay saved.",
-                    "История хранится на этом Mac в зашифрованном виде. Ключ — в Связке ключей. При отключении сохранённая история удаляется, задачи остаются."))], spacing: 4),
-            ], heading: L10n.settingsTabClipboard),
             card([settingsStack([
                 row(tasksHeading, button(taskText("Open Tasks", "Открыть задачи"), #selector(openTasksFromSettings))),
                 hint(taskText("Save clipboard text as a task, even when clipboard history is off. Uncheck an action to disable its shortcut.",
@@ -567,7 +575,34 @@ final class SettingsWindowController {
             controls.append(toggle(taskText("Show Translate button", "Показывать кнопку перевода"),
                                    s.caretTranslation, #selector(caretTranslationChanged(_:))))
         }
+        let themePicker = NSSegmentedControl(labels: CaretPanelTheme.allCases.map(\.title), trackingMode: .selectOne,
+                                             target: self, action: #selector(caretThemeChanged(_:)))
+        themePicker.selectedSegment = CaretPanelTheme.allCases.firstIndex(of: s.caretPanelTheme) ?? 0
+        let themeTitle = taskText("Theme", "Тема")
+        themePicker.setAccessibilityLabel(themeTitle)
+        let preview = CaretBadgeView(frame: .zero)
+        preview.label.stringValue = "RU"
+        preview.correctionButton.isHidden = false
+        preview.assistantButton.isHidden = false
+        preview.translationButton.isHidden = false
+        preview.widthAnchor.constraint(equalToConstant: 104).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: 21).isActive = true
+        preview.blendingMode = .withinWindow
+        preview.apply(s.caretPanelTheme)
+        preview.alphaValue = s.caretPanelTheme.restingOpacity
+        // The sample illustrates the layout without exposing inactive actions.
+        preview.setAccessibilityElement(true)
+        preview.setAccessibilityRole(.image)
+        preview.setAccessibilityLabel(taskText("Panel preview", "Образец плашки"))
+        for button in [preview.correctionButton, preview.assistantButton, preview.translationButton] {
+            button.refusesFirstResponder = true
+            button.setAccessibilityElement(false)
+        }
+        caretThemePreview = preview
         return scrollable([
+            card([row(NSTextField(labelWithString: themeTitle), themePicker),
+                  row(NSTextField(labelWithString: taskText("Preview", "Образец")), preview)],
+                 heading: taskText("Appearance", "Оформление")),
             card(controls, heading: taskText("Correction panel", "Плашка исправления")),
             card([toggle(taskText("Remember words corrected with the arrow", "Запоминать слова после исправления стрелкой"),
                          s.caretLearnsCorrections, #selector(caretLearningChanged(_:)))]),
@@ -1072,6 +1107,15 @@ final class SettingsWindowController {
 
     @objc private func caretToolsChanged(_ sender: NSSwitch) {
         SettingsManager.shared.caretTools = sender.state == .on
+        onCaretFlagChanged?(SettingsManager.shared.caretFlag)
+    }
+
+    @objc private func caretThemeChanged(_ sender: NSSegmentedControl) {
+        guard CaretPanelTheme.allCases.indices.contains(sender.selectedSegment) else { return }
+        let theme = CaretPanelTheme.allCases[sender.selectedSegment]
+        SettingsManager.shared.caretPanelTheme = theme
+        caretThemePreview?.apply(theme)
+        caretThemePreview?.alphaValue = theme.restingOpacity
         onCaretFlagChanged?(SettingsManager.shared.caretFlag)
     }
 

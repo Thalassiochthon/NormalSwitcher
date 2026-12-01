@@ -10,19 +10,16 @@ private final class CaretPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private final class CaretControlButton: NSButton {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
 @MainActor
 final class CaretIndicator: NSObject {
     private let panel: NSPanel
-    private let label: NSTextField
-    private let correctionButton: NSButton
-    private let assistantButton = CaretControlButton(frame: .zero)
+    private let badge = CaretBadgeView(frame: NSRect(x: 0, y: 0, width: 30, height: 24))
+    private var label: NSTextField { badge.label }
+    private var correctionButton: NSButton { badge.correctionButton }
+    private var translationButton: NSButton { badge.translationButton }
+    private var assistantButton: NSButton { badge.assistantButton }
     private var showsCorrection = false
     var onOpenTask: () -> Void = {}
-    private let translationButton: NSButton
     private var showsTranslation = false
     private var translationPopover: NSPopover?
     private var translationOwner: pid_t?
@@ -59,61 +56,21 @@ final class CaretIndicator: NSObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.isExcludedFromWindowsMenu = true
 
-        // Полупрозрачная скруглённая подложка — читаемость флага на любом фоне.
-        let backdrop = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 30, height: 24))
-        backdrop.wantsLayer = true
-        backdrop.material = .popover
-        backdrop.state = .active
-        backdrop.blendingMode = .behindWindow
-        backdrop.layer?.masksToBounds = true
-        backdrop.layer?.cornerRadius = 5
-        panel.contentView = backdrop
-
-        label = NSTextField(labelWithString: "")
-        label.font = .systemFont(ofSize: 11, weight: .semibold)
-        label.alignment = .center
-        label.isBezeled = false
-        label.isEditable = false
-        label.drawsBackground = false
-        correctionButton = CaretControlButton(frame: .zero)
-        translationButton = CaretControlButton(frame: .zero)
+        panel.contentView = badge
         super.init()
-        correctionButton.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
-        correctionButton.isBordered = false
         correctionButton.target = self
         correctionButton.action = #selector(correctLastWord)
-        correctionButton.isHidden = true
-        correctionButton.widthAnchor.constraint(equalToConstant: 21).isActive = true
-        translationButton.title = "文A"
-        translationButton.font = .systemFont(ofSize: 10, weight: .semibold)
-        translationButton.isBordered = false
         translationButton.target = self
         translationButton.action = #selector(translate)
-        translationButton.isHidden = true
-        translationButton.widthAnchor.constraint(equalToConstant: 25).isActive = true
-        assistantButton.image = NSImage(systemSymbolName: "checklist", accessibilityDescription: nil)
-        assistantButton.controlSize = .small
-        assistantButton.isBordered = false
         assistantButton.target = self
         assistantButton.action = #selector(openTask)
-        assistantButton.widthAnchor.constraint(equalToConstant: 19).isActive = true
-        assistantButton.isHidden = true
-        let row = NSStackView(views: [label, correctionButton, translationButton, assistantButton])
-        row.orientation = .horizontal
-        row.spacing = 2
-        row.translatesAutoresizingMaskIntoConstraints = false
-        backdrop.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.centerXAnchor.constraint(equalTo: backdrop.centerXAnchor),
-            row.widthAnchor.constraint(lessThanOrEqualTo: backdrop.widthAnchor, constant: -8),
-            row.centerYAnchor.constraint(equalTo: backdrop.centerYAnchor),
-        ])
     }
 
     @objc private func openTask() { onOpenTask() }
 
     func configure(persistent tools: Bool, learnsCorrections: Bool, showsTranslation: Bool = false,
                    assistantBadge: Bool = false) {
+        badge.apply(SettingsManager.shared.caretPanelTheme)
         showsCorrection = tools
         let enabled = tools || assistantBadge
         assistantButton.isHidden = !assistantBadge
@@ -333,7 +290,7 @@ final class CaretIndicator: NSObject {
                 }
             }
             panel.ignoresMouseEvents = !correctionButton.isEnabled && !showsTranslation && assistantButton.isHidden
-            panel.alphaValue = panel.frame.contains(NSEvent.mouseLocation) ? 0.92 : 0.68
+            panel.alphaValue = panel.frame.contains(NSEvent.mouseLocation) ? max(0.92, badge.theme.restingOpacity) : badge.theme.restingOpacity
             if !panel.isVisible { panel.orderFrontRegardless() }
             visible = true
             return
