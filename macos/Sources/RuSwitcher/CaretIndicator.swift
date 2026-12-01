@@ -265,18 +265,19 @@ final class CaretIndicator: NSObject {
     // MARK: - Internals
 
     private func showAtCaret(layoutChanged: Bool = false) {
-        if translationPopover?.isShown == true, !AutoSwitchPolicy.secureInputActive,
-           let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier == translationOwner || front.processIdentifier == ProcessInfo.processInfo.processIdentifier {
-            return
+        let front = NSWorkspace.shared.frontmostApplication
+        let translating = translationPopover?.isShown == true && !AutoSwitchPolicy.secureInputActive
+        if translating, front?.processIdentifier == ProcessInfo.processInfo.processIdentifier { return }
+        if translationPopover != nil, !translating || front?.processIdentifier != translationOwner {
+            closeTranslation()
         }
-        if translationPopover != nil { closeTranslation() }
         let languageCode = LayoutSwitcher.currentLanguageCode()
         guard !AutoSwitchPolicy.secureInputActive, !AutoSwitchPolicy.shouldDeferToRemoteClient,
-              let app = NSWorkspace.shared.frontmostApplication,
+              let app = front,
               app.bundleIdentifier != Bundle.main.bundleIdentifier,
               !persistent || !AutoSwitchPolicy.isDeniedApp(app.bundleIdentifier),
               let name = Self.badgeLabel(languageCode) ?? LayoutSwitcher.currentInputSourceName() else {
+            closeTranslation()
             pointerAnchor = nil
             hide()
             return
@@ -295,11 +296,13 @@ final class CaretIndicator: NSObject {
         let preferredPosition = persistent ? SettingsManager.shared.caretPanelPosition : .automatic
         let caret = caretLocation(pid: app.processIdentifier, fallbackRTL: rtl,
                                   needsEditorFrame: preferredPosition != .automatic)
-        if case .protectedField = caret {
+        guard caret.isInEditor else {
+            closeTranslation()
             pointerAnchor = nil
             hide()
             return
         }
+        if translating, translationPopover?.isShown == true { return }
         if persistent {
             if preferredPosition != .automatic, let editor = caret.editorFrame {
                 pointerAnchor = nil
@@ -569,12 +572,19 @@ final class CaretIndicator: NSObject {
         return true
     }
 
-    private enum CaretLocation {
+    enum CaretLocation {
         case known(NSRect, rtl: Bool, editor: NSRect?)
         case selection(NSRect, editor: NSRect?)
         case editorWithoutCaret(NSRect?, hasSelection: Bool = false)
         case unavailable
         case protectedField
+
+        var isInEditor: Bool {
+            switch self {
+            case .known, .selection, .editorWithoutCaret: true
+            case .unavailable, .protectedField: false
+            }
+        }
 
         var editorFrame: NSRect? {
             switch self {
@@ -607,8 +617,7 @@ final class CaretIndicator: NSObject {
         if persistent, editorFallback == nil, let editor = resolvedEditor(pid),
            appFocus.map({ !CFEqual($0, editor) }) ?? true,
            systemFocus.map({ !CFEqual($0, editor) }) ?? true {
-            return inspect(editor) ?? editorFallback ?? .editorWithoutCaret(
-                needsEditorFrame ? accessibilityFrame(of: editor) : editorAnchor(in: editor))
+            return inspect(editor) ?? editorFallback ?? .unavailable
         }
         return editorFallback ?? .unavailable
     }
@@ -618,6 +627,7 @@ final class CaretIndicator: NSObject {
         var subrole: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,
            subrole as? String == kAXSecureTextFieldSubrole { return .protectedField }
+        guard isEditableField(element) else { return .unavailable }
         // Native controls expose character ranges. Web editors may expose text markers instead.
         let range = selectedRange(of: element)
         let index = range.flatMap { $0.length == 0 ? $0.location : nil }
@@ -628,7 +638,7 @@ final class CaretIndicator: NSObject {
             needsEditorFrame ? accessibilityFrame(of: element) : editorAnchor(in: element)
         }
 
-        if persistent, let range, range.length > 0, isEditableField(element) {
+        if persistent, let range, range.length > 0 {
             let editor = editorFrame()
             if let bounds = textBounds(of: element, range: range) ?? marker,
                bounds.width > 4, let selection = Self.appKitRect(bounds) {
@@ -637,14 +647,13 @@ final class CaretIndicator: NSObject {
             return .editorWithoutCaret(editor, hasSelection: true)
         }
         if persistent, range == nil, let marker, marker.width > 4,
-           isEditableField(element), let selection = Self.appKitRect(marker) {
+           let selection = Self.appKitRect(marker) {
             return .selection(selection, editor: editorFrame())
         }
         let exactCaret = nativeCaret ?? marker.flatMap { Self.isInsertionRect($0) ? $0 : nil }
         guard let bounds = exactCaret ?? (persistent ? index.flatMap {
             insertionBoundsFromGlyphs(of: element, at: $0, rtl: fallbackRTL)
         } : nil), let rect = Self.appKitRect(bounds) else {
-            guard persistent, index != nil || isEditableField(element) else { return .unavailable }
             return .editorWithoutCaret(editorFrame())
         }
 
@@ -703,13 +712,29 @@ final class CaretIndicator: NSObject {
     }
 
     private func isEditableField(_ element: AXUIElement) -> Bool {
-        var raw: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, "AXEditable" as CFString, &raw) == .success,
-           let editable = raw as? Bool { return editable }
-        raw = nil
-        guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &raw) == .success,
-              let role = raw as? String else { return false }
-        return [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role)
+        func attribute(_ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+            return value
+        }
+        let enabled = attribute(kAXEnabledAttribute) as? Bool
+        let editable = attribute("AXEditable") as? Bool
+        let role = attribute(kAXRoleAttribute) as? String
+        return Self.acceptsTextInput(enabled: enabled, editable: editable, role: role) {
+            [kAXValueAttribute, kAXSelectedTextAttribute].contains { key in
+                var writable = DarwinBoolean(false)
+                return AXUIElementIsAttributeSettable(element, key as CFString, &writable) == .success
+                    && writable.boolValue
+            }
+        }
+    }
+
+    static func acceptsTextInput(enabled: Bool?, editable: Bool?, role: String?,
+                                 hasWritableText: () -> Bool) -> Bool {
+        guard enabled != false else { return false }
+        if let editable { return editable }
+        guard let role, [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) else { return false }
+        return hasWritableText()
     }
 
     private func selectedRange(of element: AXUIElement) -> CFRange? {

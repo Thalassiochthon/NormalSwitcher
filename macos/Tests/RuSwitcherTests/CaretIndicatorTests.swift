@@ -168,6 +168,19 @@ struct CaretIndicatorTests {
                                               width: 270) == .maxY)
     }
 
+    @Test func pointerFallbackRequiresAnEditableFocus() {
+        #expect(!CaretIndicator.CaretLocation.unavailable.isInEditor)
+        #expect(!CaretIndicator.CaretLocation.protectedField.isInEditor)
+        #expect(CaretIndicator.CaretLocation.editorWithoutCaret(nil).isInEditor)
+        #expect(!CaretIndicator.acceptsTextInput(enabled: true, editable: nil, role: "AXWebArea") { true })
+        #expect(!CaretIndicator.acceptsTextInput(enabled: true, editable: nil, role: "AXButton") { true })
+        #expect(!CaretIndicator.acceptsTextInput(enabled: true, editable: nil, role: "AXTextArea") { false })
+        #expect(!CaretIndicator.acceptsTextInput(enabled: false, editable: true, role: "AXTextField") { true })
+        #expect(!CaretIndicator.acceptsTextInput(enabled: true, editable: false, role: "AXTextField") { true })
+        #expect(CaretIndicator.acceptsTextInput(enabled: true, editable: nil, role: "AXTextField") { true })
+        #expect(CaretIndicator.acceptsTextInput(enabled: nil, editable: true, role: "AXGroup") { false })
+    }
+
     @Test func pointerFallbackStaysOnCurrentDisplay() {
         let screen = CGRect(x: -500, y: 40, width: 500, height: 300)
         let size = CGSize(width: 28, height: 19)
