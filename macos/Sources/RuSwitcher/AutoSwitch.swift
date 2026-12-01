@@ -65,6 +65,11 @@ enum Dict {
         checkWord(word, lang: lang) == true
     }
 
+    @MainActor static func spellingSuggestions(for word: String, language: String) -> [String] {
+        checker.guesses(forWordRange: NSRange(word.startIndex..., in: word), in: word,
+                        language: language, inSpellDocumentWithTag: 0) ?? []
+    }
+
     @MainActor static func checkWord(_ word: String, lang: String) -> Bool? {
         // AppleSpell can return NSNotFound without checking anything when its service fails.
         var wordCount = -1

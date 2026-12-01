@@ -170,7 +170,11 @@ enum L10n {
     static var settingsWordEndHint: String { s("settings.wordEnd.hint") }
     static var settingsFixTwoCaps: String { s("settings.fix.twoCaps") }
     static var settingsFixTypos: String { s("settings.fix.typos") }
-    static var settingsFixTyposHint: String { s("settings.fix.typos.hint") }
+    static var typoStrength: String { s("settings.typo.strength") }
+    static var typoStrengthHint: String { s("settings.typo.strength.hint") }
+    static func typoLimit(_ value: Int) -> String {
+        String(format: s("settings.typo.limit"), value)
+    }
     static var settingsAbbrHeader: String { s("settings.abbr.header") }
     static var settingsAbbrHint: String { s("settings.abbr.hint") }
     static var settingsAbbrShort: String { s("settings.abbr.short") }
@@ -276,6 +280,9 @@ enum L10n {
             "settings.layout1.name": "First Layout",
             "settings.layout2.name": "Second Layout",
             "settings.enableLayout": "Switch to “%@”",
+            "settings.typo.strength": "Typo correction strength",
+            "settings.typo.limit": "Maximum edits per word: %d",
+            "settings.typo.strength.hint": "A missed, extra, swapped or mistyped letter counts as one edit. Two edits need at least 6 letters, three need 9. Tied suggestions keep the original word.",
             "settings.group.textEdits": "Text Corrections and Replacements",
             "settings.group.exceptions": "Exceptions",
             "settings.alwaysCorrect.hint": "Enter the word in the layout you want to see after correction.",
@@ -490,6 +497,9 @@ enum L10n {
             "settings.layout1.name": "Первая раскладка",
             "settings.layout2.name": "Вторая раскладка",
             "settings.enableLayout": "Включить «%@»",
+            "settings.typo.strength": "Сила исправления опечаток",
+            "settings.typo.limit": "Максимум ошибок в слове: %d",
+            "settings.typo.strength.hint": "Пропуск, лишняя буква, замена или перестановка соседних букв считаются за одну ошибку. Две правки возможны от 6 букв, три от 9. При равных вариантах слово останется как набрано.",
             "settings.group.textEdits": "Исправления и автозамены текста",
             "settings.group.exceptions": "Исключения",
             "settings.alwaysCorrect.hint": "Введите слово так, как оно должно выглядеть после исправления.",

@@ -4,6 +4,8 @@ import Carbon
 /// Окно настроек с вкладками
 @MainActor
 final class SettingsWindowController {
+    private weak var typoSlider: NSSlider?
+    private weak var typoLimitLabel: NSTextField?
     private weak var imageLimitStepper: NSStepper?
     private weak var imageLimitValue: NSTextField?
     private var window: NSWindow?
@@ -431,10 +433,21 @@ final class SettingsWindowController {
                                      set: { SettingsManager.shared.abbreviations = $0 })
         abbreviationEditor = abbr
         let abbreviations = editorView(abbr.makeContainer(frame: NSRect(x: 0, y: 0, width: 504, height: 120)), height: 120)
+        let strength = NSSlider(value: Double(settings.typoStrength), minValue: 1, maxValue: 3,
+                                target: self, action: #selector(typoStrengthChanged(_:)))
+        strength.numberOfTickMarks = 3
+        strength.allowsTickMarkValuesOnly = true
+        strength.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        strength.isEnabled = settings.fixTypos
+        strength.setAccessibilityLabel(L10n.typoStrength)
+        let limit = title(L10n.typoLimit(settings.typoStrength))
+        typoSlider = strength
+        typoLimitLabel = limit
         let edits = SettingsDisclosure(title: L10n.settingsGroupTextEdits, views: [
             check(L10n.settingsFixTwoCaps, settings.fixTwoCaps, #selector(fixTwoCapsChanged(_:))),
             check(L10n.settingsFixTypos, settings.fixTypos, #selector(fixTyposChanged(_:))),
-            hint(L10n.settingsFixTyposHint),
+            row(limit, strength),
+            hint(L10n.typoStrengthHint),
             title(L10n.settingsAbbrHeader),
             abbreviations,
             hint(L10n.settingsAbbrHint),
@@ -1085,6 +1098,13 @@ final class SettingsWindowController {
 
     @objc private func fixTyposChanged(_ sender: NSButton) {
         SettingsManager.shared.fixTypos = sender.state == .on
+        typoSlider?.isEnabled = sender.state == .on
+        onTriggerChanged?()
+    }
+
+    @objc private func typoStrengthChanged(_ sender: NSSlider) {
+        SettingsManager.shared.typoStrength = sender.integerValue
+        typoLimitLabel?.stringValue = L10n.typoLimit(sender.integerValue)
     }
 
     @objc private func autoConvertChanged(_ sender: NSButton) {

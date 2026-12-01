@@ -682,8 +682,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let pack = FrequencyPacks.pack(for: cur)
                 return TextFixes.fixTypo(
                     keys: allKeys, typed: fullPair.original,
+                    maxEdits: settings.typoStrength, language: cur,
+                    suggestions: { Dict.spellingSuggestions(for: $0, language: cur) },
                     charFor: { t.current[KeyStroke(code: $0, shift: $1)] },
-                    isTypedWord: { Dict.isValidTarget($0, lang: cur) },
+                    isTypedWord: { word in
+                        if Dict.isValidTarget(word, lang: cur) { return true }
+                        // Unavailable AppleSpell cannot rule out a valid word or name.
+                        return !(cur == "ru" && word == "мозно") && Dict.checkWord(word, lang: cur) == nil
+                    },
                     // Пак — первым: двоичный поиск дешевле NSSpellChecker.
                     isCandidateWord: { (pack?.contains($0) ?? true) && Dict.isValidWord($0, lang: cur) })
             },

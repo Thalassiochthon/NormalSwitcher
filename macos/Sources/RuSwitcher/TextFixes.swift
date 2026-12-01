@@ -69,11 +69,19 @@ enum TextFixes {
         return sawSeparator ? out : nil
     }
 
-    /// «тедефон» → «телефон»: ровно одна клавиша заменена соседней. Правим, только если
-    /// набранное не слово (isTypedWord) и ровно один кандидат проходит isCandidateWord.
+    // Spell dictionaries differ across macOS versions, especially for compound
+    // names used in our own interface. Supply these as ordinary candidates.
+    private static let russianAppTerms: Set<String> = [
+        "автоисправление", "автозамена", "автопереключение", "раскладка", "клавиатура",
+    ]
+
+    /// Try a known Russian typo, then a unique neighboring-key replacement. For other
+    /// typos, compare local spelling suggestions within the selected edit budget.
     /// Оба замыкания получают слово в нижнем регистре. charFor(keyCode, shift) — символ
     /// клавиши в ТЕКУЩЕЙ раскладке. Регистр набранного сохраняется.
     static func fixTypo(keys: [TypedKey], typed: String,
+                        maxEdits: Int = 1, language: String = "",
+                        suggestions: (String) -> [String] = { _ in [] },
                         charFor: (UInt16, Bool) -> Character?,
                         isTypedWord: (String) -> Bool,
                         isCandidateWord: (String) -> Bool) -> String? {
@@ -82,7 +90,14 @@ enum TextFixes {
               t.allSatisfy({ $0.isLetter }),
               keys.allSatisfy({ $0.char == nil && !$0.caps }),
               !t.dropFirst().contains(where: { $0.isUppercase }) else { return nil }
-        guard !isTypedWord(typed.lowercased()) else { return nil }
+        let lower = typed.lowercased()
+        let appTerms = language == "ru" ? russianAppTerms : []
+        guard !appTerms.contains(lower), !isTypedWord(lower) else { return nil }
+        // Both «можно» and «модно» can be reached from «мозно» by a neighboring
+        // key. This explicit spelling pair takes precedence over that ambiguity.
+        if language == "ru", lower == "мозно" {
+            return t[0].isUppercase ? "Можно" : "можно"
+        }
         var found: String?
         var seen = Set<String>()
         for i in 0..<keys.count {
@@ -97,6 +112,49 @@ enum TextFixes {
                 found = word
             }
         }
-        return found
+        // Bound synchronous work on the keyboard event path. Short words are
+        // especially ambiguous: allow two edits at six letters, three at nine.
+        guard t.count <= 48 else { return found }
+        let limit = min(3, max(1, maxEdits), t.count / 3)
+        let guesses = suggestions(lower)
+        guard guesses.count <= 64 else { return nil }
+        let adjacent = found?.lowercased()
+        var bestDistance = adjacent == nil ? limit + 1 : 1
+        var best = adjacent
+        for candidate in appTerms.union(guesses) where candidate != adjacent {
+            guard candidate == candidate.lowercased(), candidate.allSatisfy({ $0.isLetter }),
+                  abs(candidate.count - t.count) <= limit else { continue }
+            let distance = editDistance(lower, candidate)
+            guard distance > 0, distance <= limit, distance <= bestDistance,
+                  appTerms.contains(candidate) || isCandidateWord(candidate) else { continue }
+            if distance < bestDistance {
+                best = candidate
+                bestDistance = distance
+            } else {
+                best = nil
+            }
+        }
+        guard let best else { return nil }
+        return t[0].isUppercase ? best.prefix(1).uppercased() + best.dropFirst() : best
+    }
+
+    /// Optimal string alignment distance. An adjacent swap counts as one typo.
+    static func editDistance(_ source: String, _ target: String) -> Int {
+        let a = Array(source), b = Array(target)
+        var previous = Array(0...b.count)
+        var older = previous, current = previous
+        for (i, ch) in a.enumerated() {
+            current[0] = i + 1
+            for (j, other) in b.enumerated() {
+                current[j + 1] = min(current[j] + 1, previous[j + 1] + 1,
+                                     previous[j] + (ch == other ? 0 : 1))
+                if i > 0, j > 0, ch == b[j - 1], a[i - 1] == other {
+                    current[j + 1] = min(current[j + 1], older[j - 1] + 1)
+                }
+            }
+            swap(&older, &previous)
+            swap(&previous, &current)
+        }
+        return previous[b.count]
     }
 }

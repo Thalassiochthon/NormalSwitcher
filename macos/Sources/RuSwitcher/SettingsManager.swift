@@ -81,6 +81,7 @@ final class SettingsManager: @unchecked Sendable {
         static let wordEndOnEnter = "com.ruswitcher.wordEnd.enter"
         static let wordEndOnTab = "com.ruswitcher.wordEnd.tab"
         static let fixTwoCaps = "com.ruswitcher.fixTwoCaps"
+        static let typoStrength = "com.antonjas.normalswitcher.typoStrength"
         static let fixTypos = "com.ruswitcher.fixTypos"
         static let abbreviations = "com.ruswitcher.abbreviations"
     }
@@ -597,6 +598,12 @@ final class SettingsManager: @unchecked Sendable {
     var fixTypos: Bool {
         get { defaults.bool(forKey: Keys.fixTypos) }
         set { defaults.set(newValue, forKey: Keys.fixTypos) }
+    }
+
+    /// Existing preferences start at the most conservative level.
+    var typoStrength: Int {
+        get { min(3, max(1, defaults.integer(forKey: Keys.typoStrength))) }
+        set { defaults.set(min(3, max(1, newValue)), forKey: Keys.typoStrength) }
     }
 
     /// Автозамена «сокращение → текст». Хранится массивом словарей; при записи чистится.

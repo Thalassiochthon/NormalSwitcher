@@ -63,6 +63,43 @@ struct ClipboardHistoryWindowTests {
         #expect(table.numberOfRows == 8)
     }
 
+    @Test func typoSliderWorksFromTheCorrectionPage() throws {
+        _ = NSApplication.shared
+        let settings = SettingsManager.shared
+        let savedLimit = settings.typoStrength, savedEnabled = settings.fixTypos
+        defer { settings.typoStrength = savedLimit; settings.fixTypos = savedEnabled }
+        settings.fixTypos = false
+        settings.typoStrength = 2
+        let controller = SettingsWindowController()
+        let window = controller.makeWindow()
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        let table = try #require(descendants(root).compactMap { $0 as? NSTableView }.first)
+        table.selectRowIndexes([1], byExtendingSelection: false)
+        window.layoutIfNeeded()
+        let disclosure = try #require(descendants(root).compactMap { $0 as? NSButton }.first {
+            $0.title.contains(L10n.settingsGroupTextEdits)
+        })
+        disclosure.performClick(nil)
+        window.layoutIfNeeded()
+        let controls = descendants(root)
+        let slider = try #require(controls.compactMap { $0 as? NSSlider }.first)
+        let toggle = try #require(controls.compactMap { $0 as? NSButton }.first {
+            $0.action == NSSelectorFromString("fixTyposChanged:")
+        })
+        #expect(!slider.isEnabled && slider.integerValue == 2)
+        toggle.performClick(nil)
+        #expect(settings.fixTypos && slider.isEnabled)
+        for level in [1, 2, 3] {
+            slider.integerValue = level
+            #expect(slider.sendAction(slider.action, to: slider.target))
+            #expect(settings.typoStrength == level)
+            #expect(controls.compactMap { $0 as? NSTextField }.contains { $0.stringValue == L10n.typoLimit(level) })
+        }
+        toggle.performClick(nil)
+        #expect(!settings.fixTypos && !slider.isEnabled && settings.typoStrength == 3)
+    }
+
     @Test func taskSettingsExposeBothShortcutsAndOpenAction() throws {
         _ = NSApplication.shared
         let controller = SettingsWindowController()
