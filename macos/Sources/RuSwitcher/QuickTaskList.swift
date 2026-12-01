@@ -31,6 +31,7 @@ struct QuickTaskList: View {
     @State private var selection: UUID?
     @State private var editing: QuickTaskEditingSession?
     @State private var postponing: QuickTask?
+    @State private var focusSession: QuickTaskFocusSession?
     @State private var dropTarget: UUID?
 
     private var visibleTasks: [QuickTask] {
@@ -95,6 +96,14 @@ struct QuickTaskList: View {
                 }
             }
             HStack {
+                if section == .active {
+                    Button(taskText("Where do I start?", "С чего начать?")) {
+                        today = .now
+                        let session = QuickTaskFocusSession(tasks: model.tasks, today: today)
+                        if !session.isEmpty { focusSession = session }
+                    }
+                    .disabled(!model.tasks.contains { sectionFor($0) == .active })
+                }
                 Spacer()
                 Button(taskText("Open", "Открыть")) {
                     if let task = tasks.first(where: { $0.id == selection }) { open(task) }
@@ -120,6 +129,9 @@ struct QuickTaskList: View {
         }
         .sheet(item: $postponing) { task in
             QuickTaskDelay(task: task, model: model) { postponing = nil }
+        }
+        .sheet(item: $focusSession) { session in
+            QuickTaskFocusView(model: model, session: session, today: today) { focusSession = nil }
         }
     }
 

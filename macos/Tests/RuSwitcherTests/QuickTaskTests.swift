@@ -242,4 +242,54 @@ struct QuickTaskTests {
         }
     }
 
+    @Test func focusSessionSkipsOnlyForThisRoundAndCompletesRecurringTask() throws {
+        try withStore { _, _, store in
+            let model = QuickTasks(store: store)
+            let today = try day(30)
+            let tomorrow = try day(1, month: 12)
+            let first = QuickTask(text: "First priority")
+            var recurring = QuickTask(text: "Daily review")
+            recurring.schedule = .init(frequency: .daily, start: today)
+            var deferred = QuickTask(text: "Tomorrow's work")
+            deferred.availableOn = tomorrow
+            var completed = QuickTask(text: "Already done")
+            completed.completed = true
+
+            #expect(model.add(recurring, today: today))
+            #expect(model.add(first, today: today))
+            #expect(model.add(deferred, today: today))
+            #expect(model.add(completed, today: today))
+            var session = QuickTaskFocusSession(tasks: model.tasks, today: today)
+
+            #expect(session.current(in: model.tasks, today: today)?.id == first.id)
+            session.advance(past: first.id)
+            #expect(model.tasks.first { $0.id == first.id } == first)
+            #expect(session.current(in: model.tasks, today: today)?.id == recurring.id)
+            #expect(model.setCompleted(recurring.id, to: true, today: today))
+            session.advance(past: recurring.id)
+            #expect(session.current(in: model.tasks, today: today) == nil)
+            #expect(model.tasks.first { $0.id == recurring.id }?.availableOn == tomorrow)
+            #expect(model.tasks.contains { $0.completed && $0.title == recurring.title })
+
+            let nextRound = QuickTaskFocusSession(tasks: model.tasks, today: today)
+            #expect(nextRound.current(in: model.tasks, today: today)?.id == first.id)
+        }
+    }
+
+    @Test func focusSessionKeepsCurrentTaskWhileNewWorkArrivesAndAfterWriteFailure() throws {
+        try withStore { url, _, store in
+            let model = QuickTasks(store: store)
+            let today = try day(30)
+            let current = QuickTask(text: "In progress")
+            #expect(model.add(current, today: today))
+            let session = QuickTaskFocusSession(tasks: model.tasks, today: today)
+            #expect(model.add(QuickTask(text: "Just captured"), today: today))
+            let lock = url.appendingPathExtension("lock")
+            try FileManager.default.removeItem(at: lock)
+            try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+            #expect(!model.setCompleted(current.id, to: true, today: today))
+            #expect(session.current(in: model.tasks, today: today)?.id == current.id)
+        }
+    }
+
 }
