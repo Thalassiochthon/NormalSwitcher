@@ -1,9 +1,9 @@
 {
-  "version": "1.2.1c",
-  "build": "105",
+  "version": "1.2.1d",
+  "build": "106",
   "dev": "",
-  "notes": "В настройках «Буфер и задачи» можно включить значок задач рядом с языком и подсказку у строки меню. Оба варианта работают отдельно и вместе. Кнопка «Показать пример» сразу показывает карточку.",
-  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1c",
-  "sha256": "a456991317498cc819de68f7e337c0c74a381b11f03351a0558cd9019fa0f1fb",
-  "source_commit": "f0671acd9c8b3b889483bb034dd2bbb5621cb4c5"
+  "notes": "Плашка языка, исправления и задач скрывается вне активного поля ввода и снова появляется при возврате в редактор.",
+  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1d",
+  "sha256": "6ce9cae2025c03ecf159534132189e7a2f92f44e73dec2dd7f53f816e17d6384",
+  "source_commit": "20268fc6cca5c2e2222b32e106267a6067737be8"
 }
