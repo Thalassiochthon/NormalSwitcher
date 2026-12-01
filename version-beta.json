@@ -1,9 +1,9 @@
 {
-  "version": "1.2.1e",
-  "build": "107",
+  "version": "1.2.1f",
+  "build": "108",
   "dev": "",
-  "notes": "В настройках появились отдельные разделы «Буфер обмена» и «Задачи». В разделе «Плашка у курсора» можно выбрать тему с предпросмотром: системную, графитовую или бумажную.",
-  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1e",
-  "sha256": "d0c2223f17a872d71f85bc68c02b896f7ce23253e5ccec4f40d7930a48f7b38d",
-  "source_commit": "11faa4761eeddd4d765a38175c46be78d95bb1a4"
+  "notes": "В настройках автоисправления можно выбрать до трёх ошибок в слове. Поддерживаются пропуски, лишние буквы, замены и перестановки.",
+  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1f",
+  "sha256": "a3c2e941020e3e1edab1ce4bb7e434497b9ed6bdd63b96934b850e1c4195dacc",
+  "source_commit": "bdf206e3a2786606d2fb052d9907f3bee225f965"
 }
