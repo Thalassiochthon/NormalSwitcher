@@ -1,9 +1,9 @@
 {
-  "version": "1.2.1f",
-  "build": "108",
+  "version": "1.2.1g",
+  "build": "109",
   "dev": "",
-  "notes": "В настройках автоисправления можно выбрать до трёх ошибок в слове. Поддерживаются пропуски, лишние буквы, замены и перестановки.",
-  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1f",
-  "sha256": "a3c2e941020e3e1edab1ce4bb7e434497b9ed6bdd63b96934b850e1c4195dacc",
-  "source_commit": "bdf206e3a2786606d2fb052d9907f3bee225f965"
+  "notes": "Первая бета независимой версии NormalSwitcher для macOS. При обновлении с 1.2.1f приложение переносит сохранённые задачи, историю буфера обмена и пользовательские сочетания клавиш.",
+  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1g",
+  "sha256": "6abf754c11d814e4e51469271367146fe3d1e7f73ad77ddb100bee1947ab5bc6",
+  "source_commit": "c2acd3c5da945f8120193c5a1281ab20d6db9890"
 }
