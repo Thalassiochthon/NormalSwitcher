@@ -1,9 +1,9 @@
 {
-  "version": "1.2.1g",
-  "build": "109",
+  "version": "1.2.1i",
+  "build": "111",
   "dev": "",
-  "notes": "Первая бета независимой версии NormalSwitcher для macOS. При обновлении с 1.2.1f приложение переносит сохранённые задачи, историю буфера обмена и пользовательские сочетания клавиш.",
-  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1g",
-  "sha256": "6abf754c11d814e4e51469271367146fe3d1e7f73ad77ddb100bee1947ab5bc6",
-  "source_commit": "c2acd3c5da945f8120193c5a1281ab20d6db9890"
+  "notes": "Возвращены окна задач и истории буфера, боковая навигация настроек и плашка у курсора. Назначенные сочетания клавиш сохраняются. Новая сборка использует отдельные хранилища задач и истории.",
+  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1i",
+  "sha256": "b286fd12f9288170b8888de78a91ae2e93ecc219c29b9278b60c7bc6ddc7d0e9",
+  "source_commit": "16e4d8b743fa0a671ac44e72fe705d206c23d619"
 }
