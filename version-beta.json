@@ -1,9 +1,9 @@
 {
-  "version": "1.2.1l",
-  "build": "114",
+  "version": "1.2.1k",
+  "build": "113",
   "dev": "",
-  "notes": "Автоисправление по пробелу и переключение на раскладку исправленного слова. Плашка в автоматическом режиме предпочитает место сверху.",
-  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1l",
-  "sha256": "06d3f5d7dee160faba028ca5c64bed13e1a13bf512da3220ff2da18dbd2d5ee5",
-  "source_commit": "f41980fcf9bd1d27b7283a00c473e65a0d10f22e"
+  "notes": "Плашка остаётся видимой при переходе из Normal Switcher в редактор. Для показа индикатора достаточно границ текстового поля, если редактор не передаёт диапазон выделения.",
+  "url": "https://github.com/Thalassiochthon/NormalSwitcher/releases/tag/v1.2.1k",
+  "sha256": "3288f1b93e19f4301f5364c4a4f988b9a6706591f3b8898ca561262c898f4b75",
+  "source_commit": "bc49f35874b8c1e18f3ba47a6702ac89b8abb34a"
 }
