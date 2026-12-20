@@ -2,24 +2,18 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
-/// issue #10: показывает флаг текущей раскладки рядом с текстовой кареткой — кратко после
-/// переключения, прячется при печати/клике. Позицию каретки берём через Accessibility
-/// (kAXBoundsForRangeParameterizedAttribute). Если приложение её не отдаёт (Electron/веб,
-/// часть терминалов) — просто не показываем; флаг в меню-баре остаётся. Click-through,
-/// не крадёт фокус (LSUIElement + .nonactivatingPanel + orderFrontRegardless).
+/// Briefly shows the current input source beside the text caret, or beside the pointer
+/// when the frontmost app does not expose a usable caret. The panel never takes focus.
 @MainActor
 final class CaretIndicator {
     private let panel: NSPanel
     private let label: NSTextField
-    private var lastFlag = ""
+
     private var hideTimer: Timer?
     private var visible = false
 
-    /// Поставщик флага текущей раскладки — обычно AppDelegate.flagForCurrentLayout.
-    var flagProvider: () -> String = { "" }
-
-    /// Сколько держим флаг после переключения, прежде чем спрятать сам (если не печатают).
-    private let showDuration: TimeInterval = 1.6
+    /// Сколько держим плашку после переключения, прежде чем спрятать сам (если не печатают).
+    private let showDuration: TimeInterval = 1.0
 
     init() {
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 30, height: 24),
@@ -39,14 +33,17 @@ final class CaretIndicator {
         panel.isExcludedFromWindowsMenu = true
 
         // Полупрозрачная скруглённая подложка — читаемость флага на любом фоне.
-        let backdrop = NSView(frame: NSRect(x: 0, y: 0, width: 30, height: 24))
+        let backdrop = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 30, height: 24))
         backdrop.wantsLayer = true
-        backdrop.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
+        backdrop.material = .popover
+        backdrop.state = .active
+        backdrop.blendingMode = .behindWindow
+        backdrop.layer?.masksToBounds = true
         backdrop.layer?.cornerRadius = 5
         panel.contentView = backdrop
 
         label = NSTextField(labelWithString: "")
-        label.font = .systemFont(ofSize: 14)
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
         label.alignment = .center
         label.isBezeled = false
         label.isEditable = false
@@ -55,13 +52,14 @@ final class CaretIndicator {
         backdrop.addSubview(label)
         NSLayoutConstraint.activate([
             label.centerXAnchor.constraint(equalTo: backdrop.centerXAnchor),
+            label.widthAnchor.constraint(lessThanOrEqualTo: backdrop.widthAnchor, constant: -8),
             label.centerYAnchor.constraint(equalTo: backdrop.centerYAnchor),
         ])
     }
 
     // MARK: - Entry points (вызываются из AppDelegate)
 
-    /// Реальная смена раскладки → показать флаг у каретки (на showDuration).
+    /// Реальная смена раскладки → показать код раскладки (на showDuration).
     func layoutChanged() {
         guard SettingsManager.shared.caretFlag else { return }
         showAtCaret()
@@ -75,17 +73,32 @@ final class CaretIndicator {
         hideTimer?.invalidate(); hideTimer = nil
         panel.orderOut(nil)
         visible = false
-        lastFlag = ""
     }
 
     // MARK: - Internals
 
     private func showAtCaret() {
-        guard let rect = axCaretRectAppKit() else { hide(); return }   // нет каретки → не показываем
-        let flag = flagProvider()
-        guard !flag.isEmpty else { hide(); return }
-        if flag != lastFlag { label.stringValue = flag; lastFlag = flag }
-        position(forCaret: rect)
+        guard !AutoSwitchPolicy.secureInputActive, !AutoSwitchPolicy.shouldDeferToRemoteClient,
+              let app = NSWorkspace.shared.frontmostApplication,
+              app.bundleIdentifier != Bundle.main.bundleIdentifier,
+              let name = Self.badgeLabel(LayoutSwitcher.currentLanguageCode()) ?? LayoutSwitcher.currentInputSourceName() else {
+            hide()
+            return
+        }
+        label.stringValue = name
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        let width = min(152, max(28, ceil(label.intrinsicContentSize.width) + 12))
+        panel.setContentSize(NSSize(width: width, height: 19))
+        if let (rect, rtl) = axCaretRectAppKit(pid: app.processIdentifier),
+           position(forCaret: rect, rtl: rtl) {
+            rslog("layout-indicator: caret")
+        } else if positionBesidePointer(NSEvent.mouseLocation) {
+            rslog("layout-indicator: pointer")
+        } else {
+            hide()
+            return
+        }
         if !panel.isVisible { panel.orderFrontRegardless() }            // показ БЕЗ кражи фокуса
         fade(to: 1, duration: 0.12)
         visible = true
@@ -110,89 +123,129 @@ final class CaretIndicator {
         }
     }
 
-    /// Кладём флаг справа от каретки (по центру по вертикали), прижимая к видимой области экрана.
-    private func position(forCaret caret: NSRect) {
-        let gap: CGFloat = 6
-        let size = panel.frame.size
-        var x = caret.maxX + gap
-        var y = caret.midY - size.height / 2
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: caret.midX, y: caret.midY)) })
-            ?? NSScreen.main ?? NSScreen.screens.first
-        if let vf = screen?.visibleFrame {
-            if x + size.width > vf.maxX { x = caret.minX - gap - size.width }  // не влез справа → слева
-            x = min(max(x, vf.minX), vf.maxX - size.width)
-            y = min(max(y, vf.minY), vf.maxY - size.height)
-        }
-        panel.setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
+    static func badgeLabel(_ language: String?) -> String? {
+        guard let code = language?.split(whereSeparator: { $0 == "-" || $0 == "_" }).first,
+              !code.isEmpty, code != "und" else { return nil }
+        return code == "iw" ? "HE" : code.uppercased()
     }
 
-    /// Каретка в координатах AppKit (низ-лево), или nil если недоступна / гвард не пустил.
-    private func axCaretRectAppKit() -> NSRect? {
-        guard SettingsManager.shared.caretFlag else { return nil }
-        guard AXIsProcessTrusted() else { return nil }
-        guard !AutoSwitchPolicy.secureInputActive else { return nil }          // не над полем пароля
-        let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        // denylist авто-конверсии НЕ применяем: он про «не менять текст», а флаг ничего не меняет —
-        // в IDE/терминалах индикатор раскладки как раз полезен. Пароли закрыты secure-input выше.
-        guard !AutoSwitchPolicy.shouldDeferToRemoteClient else { return nil }  // удалёнка: каретка на той стороне
-        guard frontID != Bundle.main.bundleIdentifier else { return nil }      // не над своим окном
+    static func origin(for caret: CGRect, size: CGSize, visible: CGRect, rtl: Bool) -> CGPoint? {
+        guard isInsertionRect(caret), visible.contains(CGPoint(x: caret.midX, y: caret.midY)),
+              size.height <= visible.height else { return nil }
+        let right = caret.maxX + 4
+        let left = caret.minX - size.width - 4
+        for x in rtl ? [left, right] : [right, left] where x >= visible.minX && x + size.width <= visible.maxX {
+            let y = min(max(caret.midY - size.height / 2, visible.minY), visible.maxY - size.height)
+            return CGPoint(x: x.rounded(), y: y.rounded())
+        }
+        return nil
+    }
 
-        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-        let axApp = AXUIElementCreateApplication(app.processIdentifier)
-        // Ограничиваем AX round-trip: с зависшим/занятым таргетом (или Chromium, чьё дерево
-        // только строится после AXManualAccessibility) дефолтный таймаут ~6с завесил бы главный
-        // поток. 0.25с — не успел, значит nil → hide(), без залипания UI на смене раскладки.
-        AXUIElementSetMessagingTimeout(axApp, 0.25)
-        enableChromiumA11y(axApp)   // поднять ленивое дерево Electron/Chromium (идемпотентно)
-        var focusedRaw: AnyObject?
-        guard AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRaw) == .success,
-              let focused = focusedRaw else { return nil }
-        let element = focused as! AXUIElement
+    private func position(forCaret caret: NSRect, rtl: Bool) -> Bool {
+        for screen in NSScreen.screens {
+            if let point = Self.origin(for: caret, size: panel.frame.size, visible: screen.visibleFrame, rtl: rtl) {
+                panel.setFrameOrigin(point)
+                return true
+            }
+        }
+        return false
+    }
+
+    static func pointerOrigin(for pointer: CGPoint, size: CGSize, visible: CGRect) -> CGPoint? {
+        guard size.width <= visible.width, size.height <= visible.height else { return nil }
+        let gap: CGFloat = 13
+        let right = pointer.x + gap
+        let x = right + size.width <= visible.maxX ? right : pointer.x - size.width - gap
+        let y = pointer.y - size.height - 5
+        return CGPoint(x: min(max(x, visible.minX), visible.maxX - size.width),
+                       y: min(max(y, visible.minY), visible.maxY - size.height))
+    }
+
+    private func positionBesidePointer(_ pointer: CGPoint) -> Bool {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }),
+              let point = Self.pointerOrigin(for: pointer, size: panel.frame.size, visible: screen.visibleFrame) else {
+            return false
+        }
+        panel.setFrameOrigin(point)
+        return true
+    }
+
+    private func axCaretRectAppKit(pid: pid_t) -> (NSRect, Bool)? {
+        guard AXIsProcessTrusted() else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 0.025)
+        guard let element = focusedElement(axApp) ?? systemFocusedElement(pid: pid) else { return nil }
         // Нативные Cocoa → range-путь; веб/Electron → text-marker (приватные AX-атрибуты).
-        guard let topLeft = axCaretRectTopLeft(of: element) ?? axCaretRectViaTextMarker(of: element) else { return nil }
+        let index = insertionIndex(of: element)
+        guard let topLeft = index.flatMap({ insertionBounds(of: element, at: $0) }) ?? axCaretRectViaTextMarker(of: element) else { return nil }
+        var rtl = false
+        if let index {
+            // Compare insertion positions on this line; no text content is needed.
+            if index < Int.max, let next = insertionBounds(of: element, at: index + 1),
+               abs(topLeft.midY - next.midY) < 1, next.midX != topLeft.midX {
+                rtl = next.midX < topLeft.midX
+            } else if index > 0, let previous = insertionBounds(of: element, at: index - 1),
+                      abs(topLeft.midY - previous.midY) < 1 {
+                rtl = previous.midX > topLeft.midX
+            }
+        }
 
         // AX отдаёт глобальные координаты с началом сверху-слева ОСНОВНОГО экрана; AppKit — снизу-слева.
         // Отражаем по полной высоте основного экрана (screens.first), не по visibleFrame, не по целевому.
         guard let primary = NSScreen.screens.first else { return nil }
         var r = topLeft
         r.origin.y = primary.frame.height - topLeft.origin.y - topLeft.height
-        return r
+        return (r, rtl)
     }
 
-    private func axCaretRectTopLeft(of element: AXUIElement) -> CGRect? {
+    private func insertionIndex(of element: AXUIElement) -> Int? {
         var rangeValue: AnyObject?
         guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeValue) == .success,
               let rv = rangeValue, CFGetTypeID(rv) == AXValueGetTypeID() else { return nil }
         var range = CFRange(location: 0, length: 0)
         guard AXValueGetValue(rv as! AXValue, .cfRange, &range) else { return nil }
 
-        // Часть Cocoa-контролов отдаёт пустой прямоугольник на нулевой длине → просим 1 символ,
-        // с откатом на исходный нулевой диапазон (пустое поле, где следующего глифа нет).
-        var q = range; q.length = 1
-        guard let arg = AXValueCreate(.cfRange, &q) else { return nil }
+        return range.location >= 0 && range.length == 0 ? range.location : nil
+    }
+
+    private func insertionBounds(of element: AXUIElement, at index: Int) -> CGRect? {
+        var range = CFRange(location: index, length: 0)
+        guard let arg = AXValueCreate(.cfRange, &range) else { return nil }
         var boundsValue: AnyObject?
-        var err = AXUIElementCopyParameterizedAttributeValue(
-            element, kAXBoundsForRangeParameterizedAttribute as CFString, arg, &boundsValue)
-        if err != .success {
-            guard let zeroArg = AXValueCreate(.cfRange, &range) else { return nil }
-            err = AXUIElementCopyParameterizedAttributeValue(
-                element, kAXBoundsForRangeParameterizedAttribute as CFString, zeroArg, &boundsValue)
-        }
-        guard err == .success, let bv = boundsValue, CFGetTypeID(bv) == AXValueGetTypeID() else { return nil }
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element, kAXBoundsForRangeParameterizedAttribute as CFString, arg, &boundsValue
+        ) == .success else { return nil }
+        return Self.caretBounds(boundsValue)
+    }
+
+    private static func caretBounds(_ value: AnyObject?) -> CGRect? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var rect = CGRect.zero
-        guard AXValueGetValue(bv as! AXValue, .cgRect, &rect) else { return nil }
-        // Каретка: width = 0 (тонкая черта), но height = высота строки. VS Code-canvas отдаёт
-        // (0,N,0x0) — height 0 = реальной геометрии нет, не показываем (иначе плашка в углу экрана).
-        guard rect.height >= 1, rect.width.isFinite, rect.height.isFinite else { return nil }
+        guard AXValueGetValue(value as! AXValue, .cgRect, &rect),
+              isInsertionRect(rect) else { return nil }
         return rect
     }
 
-    /// Electron/Chromium строят дерево a11y лениво — поднимаем его приватным атрибутом
-    /// AXManualAccessibility (так делают TextSniper/PopClip). Идемпотентно (на уже включённом
-    /// Chromium и на нативных приложениях — no-op). Без кэша по pid: pid переиспользуются при
-    /// перезапуске приложений, а кэш «навсегда» ломал бы флаг для перезапущенного Electron.
-    private func enableChromiumA11y(_ axApp: AXUIElement) {
-        AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    static func isInsertionRect(_ rect: CGRect) -> Bool {
+        // AX uses screen points. A normal insertion caret is zero or a few points wide.
+        rect.origin.x.isFinite && rect.origin.y.isFinite &&
+            rect.size.height.isFinite && rect.size.height >= 1 && (0...4).contains(rect.size.width)
+    }
+
+    private func focusedElement(_ owner: AXUIElement) -> AXUIElement? {
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(owner, kAXFocusedUIElementAttribute as CFString, &raw) == .success,
+              let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        return (raw as! AXUIElement)
+    }
+
+    private func systemFocusedElement(pid: pid_t) -> AXUIElement? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.025)
+        guard let element = focusedElement(system) else { return nil }
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(element, &owner) == .success, owner == pid else { return nil }
+        return element
     }
 
     /// Веб/Electron: каретка приходит через AXTextMarker, а не CFRange. Приватные,
@@ -203,13 +256,7 @@ final class CaretIndicator {
               let mr = markerRange else { return nil }
         var boundsValue: AnyObject?
         guard AXUIElementCopyParameterizedAttributeValue(
-                element, "AXBoundsForTextMarkerRange" as CFString, mr as CFTypeRef, &boundsValue) == .success,
-              let bv = boundsValue, CFGetTypeID(bv) == AXValueGetTypeID() else { return nil }
-        var rect = CGRect.zero
-        guard AXValueGetValue(bv as! AXValue, .cgRect, &rect) else { return nil }
-        // Тот же гвард, что в range-пути: отвергаем вырожденную геометрию (веб/Electron
-        // порой отдаёт (x,y,0x0) с ненулевым origin — height>=1 это ловит, включая .zero).
-        guard rect.height >= 1, rect.width.isFinite, rect.height.isFinite else { return nil }
-        return rect   // экранные координаты, верх-лево
+                element, "AXBoundsForTextMarkerRange" as CFString, mr as CFTypeRef, &boundsValue) == .success else { return nil }
+        return Self.caretBounds(boundsValue)
     }
 }

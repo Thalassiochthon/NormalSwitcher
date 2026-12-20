@@ -1,0 +1,270 @@
+--- a/macos/Sources/RuSwitcher/AppDelegate.swift
++++ b/macos/Sources/RuSwitcher/AppDelegate.swift
+@@ -706,19 +706,25 @@
+ 
+     private func handleAutoConvert(_ candidate: KeyboardMonitor.WordBoundary, post: ((CGEvent) -> Void)?) {
+         let deadline = candidate.started + 0.12
+-        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == candidate.pid,
+-              LayoutSwitcher.currentLayoutID() == candidate.layoutID,
+-              !AutoSwitchPolicy.secureInputActive, LayoutSwitcher.currentSourceIsKeyboardLayout() else { return }
++        guard let app = NSWorkspace.shared.frontmostApplication else {
++            rslog("word-end: frontmost app unavailable")
++            return
++        }
+ 
+         let attempt = UUID().uuidString.prefix(8)
+         let pid = app.processIdentifier
+         let trigger = candidate.key
+-        func finish(_ outcome: String, reason: String? = nil) {
++        func finish(_ outcome: String, reason: String? = nil, timings: String = "") {
+             let now = ProcessInfo.processInfo.systemUptime
+             if let reason { lastEditorFailure = (pid, now, reason) }
+             let ms = Int((now - candidate.started) * 1_000)
+-            rslog("word-end id=\(attempt) app=\(app.bundleIdentifier ?? "unknown") key=\(trigger) result=\(outcome) ms=\(ms)")
+-        }
++            rslog("word-end id=\(attempt) app=\(app.bundleIdentifier ?? "unknown") key=\(trigger) result=\(outcome) ms=\(ms)\(timings)")
++        }
++
++        guard pid == candidate.pid else { finish("app-changed"); return }
++        guard !AutoSwitchPolicy.secureInputActive else { finish("secure-input"); return }
++        guard LayoutSwitcher.currentLayoutID() == candidate.layoutID else { finish("layout-changed"); return }
++        guard LayoutSwitcher.currentSourceIsKeyboardLayout() else { finish("non-keyboard-source"); return }
+ 
+         let remoteMode = SettingsManager.shared.remoteDesktopMode
+         if post == nil, !remoteMode, !SpotlightAX.isActive(timeout: 0.006) {
+@@ -750,21 +756,28 @@
+         }
+         guard let post, !spotlight, !AutoSwitchPolicy.shouldDeferToRemoteClient,
+               let edit = wordEndReplacement(action, ctx) else { finish("unsupported"); return }
++        let decisionTime = ProcessInfo.processInfo.systemUptime
++        let decisionMs = Int((decisionTime - candidate.started) * 1_000)
+         if let failure = textConverter.replaceBeforeBoundary(
+             original: ctx.pair.original, insert: edit.text, deleteCount: ctx.keys.count,
+             switchesLayout: edit.switchesLayout, key: trigger, app: app,
+             layoutID: candidate.layoutID, deadline: deadline, post: post
+         ) {
+-            finish(failure.rawValue, reason: failure.message)
++            finish(failure.rawValue, reason: failure.message, timings: " decision-ms=\(decisionMs)")
+             return
+         }
++        let editMs = Int((ProcessInfo.processInfo.systemUptime - decisionTime) * 1_000)
++        var timings = " decision-ms=\(decisionMs) edit-ms=\(editMs)"
+ 
+         lastEditorFailure = nil
+         keyboardMonitor.markConverted()
+         lastAutoConverted = nil
+         switch action {
+         case .convert(let core, _):
+-            switchAfterAutoCorrection()
++            let selectionStart = ProcessInfo.processInfo.systemUptime
++            let selection = switchAfterAutoCorrection()
++            let selectionMs = Int((ProcessInfo.processInfo.systemUptime - selectionStart) * 1_000)
++            timings += " layout=\(selection.rawValue) layout-ms=\(selectionMs)"
+             DispatchQueue.main.async { [weak self] in self?.updateStatusIcon() }
+             if trigger == .space { lastAutoConverted = (String(ctx.pair.original.prefix(core)), Date()) }
+         case .fix(_, .typo), .fix(_, .number):
+@@ -772,7 +785,7 @@
+         default:
+             break
+         }
+-        finish("events-posted")
++        finish("events-posted", timings: timings)
+     }
+ 
+     /// Конверсия раскладки по решению конвейера (бывшее тело handleAutoConvert после plan).
+@@ -1010,20 +1023,30 @@
+         }
+     }
+ 
+-    private func switchAfterAutoCorrection() {
++    private enum LayoutSelection: String {
++        case confirmed, pending, failed
++    }
++
++    @discardableResult
++    private func switchAfterAutoCorrection() -> LayoutSelection {
+         // Account for any intervening system switch whose notification is queued.
+         playLayoutTransition(to: LayoutSwitcher.currentLayoutID())
+         let target = LayoutSwitcher.switchToOpposite()
+         let actual = LayoutSwitcher.currentLayoutID()
+         playLayoutTransition(to: actual, corrected: target == actual)
++        guard let target else { return .failed }
++        return target == actual ? .confirmed : .pending
+     }
+ 
+     private func playLayoutTransition(to id: String, corrected: Bool = false) {
+         guard layoutSoundTransition.update(id) else { return }
+-        let settings = SettingsManager.shared
+-        guard settings.keySound else { return }
+-        let sound = LayoutSound(savedValue: settings.layoutSounds(including: id)[id])
+-        sound.play(twice: corrected && settings.doubleAutoLayoutSound)
++        // Audio I/O must not delay returning the original key from the event tap.
++        DispatchQueue.main.async {
++            let settings = SettingsManager.shared
++            guard settings.keySound else { return }
++            let sound = LayoutSound(savedValue: settings.layoutSounds(including: id)[id])
++            sound.play(twice: corrected && settings.doubleAutoLayoutSound)
++        }
+     }
+ 
+     /// Собирает меню статус-бара. Вызывается заново при смене языка интерфейса,
+--- a/macos/Sources/RuSwitcher/KeyboardMonitor.swift
++++ b/macos/Sources/RuSwitcher/KeyboardMonitor.swift
+@@ -646,6 +646,8 @@
+             monitor.resetInputTracking()
+             if let tap = monitor.eventTap {
+                 CGEvent.tapEnable(tap: tap, enable: true)
++                let reason = type == .tapDisabledByTimeout ? "timeout" : "system"
++                rslog("keyboard tap: disabled reason=\(reason) reenabled=\(CGEvent.tapIsEnabled(tap: tap))")
+             }
+         }
+         return Unmanaged.passUnretained(event)
+--- a/macos/Sources/RuSwitcher/TextConverter.swift
++++ b/macos/Sources/RuSwitcher/TextConverter.swift
+@@ -255,26 +255,23 @@
+             return Self.textInRange(text, range: range)
+         }
+ 
+-        func verifiedRange(caret: CFRange?, expectedLocation: Int? = nil) -> Result<CFRange, AutomaticEditFailure> {
+-            Self.verifyEditorSuffix(original: original, caret: caret, expectedLocation: expectedLocation,
+-                                    readSuffix: readSuffix)
+-        }
+-
+-        let initial = Self.readSettledSuffix(read: { verifiedRange(caret: readCaret()) }, beforeRetry: {
++        let initial = Self.readSettledSuffix(read: {
++            Self.verifyEditorSuffix(original: original, caret: readCaret(),
++                                    allowInitialCapital: switchesLayout, readSuffix: readSuffix)
++        }, beforeRetry: {
+             guard hasTime(0.033) else { return .deadline }
+-            // Give the editor a chance to process the preceding key, while this callback
+-            // still owns the delimiter. A persistent mismatch must never authorize deletion.
++            // Give the editor a chance to process the preceding key before the delimiter.
+             Thread.sleep(forTimeInterval: 0.008)
+             guard hasTime(0.020) else { return .deadline }
+             return sameInput() ? nil : .contextChanged
+         })
+-        let range: CFRange
++        let verified: VerifiedEditorSuffix
+         switch initial {
+-        case .success(let verified): range = verified
++        case .success(let suffix): verified = suffix
+         case .failure(let failure): return failure
+         }
+-
+-        let normalized = Self.normalizedForInsert(insert)
++        let range = verified.range
++        let normalized = Self.normalizedForInsert(verified.applyingCapitalization(to: insert))
+         let bySelection = range.location == 0 && AutoSwitchPolicy.isBrowser(app.bundleIdentifier)
+             && !Self.containsRTL(original) && !Self.containsRTL(normalized)
+             && hasTime(0.025) && focusInWebContent(from: focus, timeout: 0.006, deadline: deadline - 0.020)
+@@ -284,13 +281,15 @@
+               orderedFocusMatches(target, pid: pid, deadline: deadline), sameInput() else {
+             return hasTime() ? .contextChanged : .deadline
+         }
+-        if case .failure(let failure) = verifiedRange(caret: readCaret(), expectedLocation: range.location) {
++        if case .failure(let failure) = Self.verifyEditorSuffix(
++            original: verified.text, caret: readCaret(), expectedLocation: range.location, readSuffix: readSuffix
++        ) {
+             return failure
+         }
+         guard hasTime(), sameInput() else { return hasTime() ? .contextChanged : .deadline }
+ 
+         if key == .space {
+-            lastOriginal = original + " "
++            lastOriginal = verified.text + " "
+             lastConverted = normalized + " "
+             lastWasBuffer = true
+             lastUndoSwitchesLayout = switchesLayout
+@@ -298,12 +297,13 @@
+             clearState()
+         }
+         events.forEach(post)
++        if verified.initialCapital { rslog("word-end: preserved editor capitalization") }
+         return nil
+     }
+ 
+-    nonisolated static func readSettledSuffix(
+-        read: () -> Result<CFRange, AutomaticEditFailure>, beforeRetry: () -> AutomaticEditFailure?
+-    ) -> Result<CFRange, AutomaticEditFailure> {
++    nonisolated static func readSettledSuffix<T>(
++        read: () -> Result<T, AutomaticEditFailure>, beforeRetry: () -> AutomaticEditFailure?
++    ) -> Result<T, AutomaticEditFailure> {
+         let initial = read()
+         switch initial {
+         case .failure(.textChanged), .failure(.caretUnavailable):
+@@ -314,10 +314,20 @@
+         }
+     }
+ 
++    struct VerifiedEditorSuffix {
++        let range: CFRange
++        let text: String
++        let initialCapital: Bool
++
++        nonisolated func applyingCapitalization(to replacement: String) -> String {
++            initialCapital ? Dict.capitalizedFirst(replacement) : replacement
++        }
++    }
++
+     nonisolated static func verifyEditorSuffix(
+         original: String, caret: CFRange?, expectedLocation: Int? = nil,
+-        readSuffix: (CFRange) -> String?
+-    ) -> Result<CFRange, AutomaticEditFailure> {
++        allowInitialCapital: Bool = false, readSuffix: (CFRange) -> String?
++    ) -> Result<VerifiedEditorSuffix, AutomaticEditFailure> {
+         guard let caret else { return .failure(.caretUnavailable) }
+         guard caret.length == 0 else { return .failure(.selectionActive) }
+         let length = original.utf16.count
+@@ -325,8 +335,15 @@
+         let range = CFRange(location: caret.location - length, length: length)
+         if let expectedLocation, expectedLocation != range.location { return .failure(.contextChanged) }
+         guard let actual = readSuffix(range) else { return .failure(.textUnavailable) }
+-        guard actual.utf16.elementsEqual(original.utf16) else { return .failure(.textChanged) }
+-        return .success(range)
++        if actual.utf16.elementsEqual(original.utf16) {
++            return .success(VerifiedEditorSuffix(range: range, text: actual, initialCapital: false))
++        }
++        // Accept only the exact same spelling with its first letter capitalized.
++        guard allowInitialCapital, original.first?.isLowercase == true, actual.utf16.count == length,
++              actual.utf16.elementsEqual(Dict.capitalizedFirst(original).utf16) else {
++            return .failure(.textChanged)
++        }
++        return .success(VerifiedEditorSuffix(range: range, text: actual, initialCapital: true))
+     }
+ 
+     enum ReplacementStroke: Equatable {
+--- a/macos/Tests/RuSwitcherTests/OrderedEditorTextTests.swift
++++ b/macos/Tests/RuSwitcherTests/OrderedEditorTextTests.swift
+@@ -60,7 +60,31 @@
+             text.append("n")
+             return nil
+         }.get()
+-        #expect(range.location == 0 && range.length == 6)
++        #expect(range.range.location == 0 && range.range.length == 6)
++    }
++
++    @Test func recognizesOnlyTheEditorCapitalizingTheFirstLetter() throws {
++        let caret = CFRange(location: 6, length: 0)
++        let suffix = try TextConverter.verifyEditorSuffix(
++            original: "ghbdtn", caret: caret, allowInitialCapital: true
++        ) { _ in "Ghbdtn" }.get()
++        #expect(suffix.range.location == 0)
++        #expect(suffix.text == "Ghbdtn")
++        #expect(suffix.applyingCapitalization(to: "привет") == "Привет")
++        for different in ["gHbdtn", "GHBDTN", "Ghbdtx"] {
++            let result = TextConverter.verifyEditorSuffix(
++                original: "ghbdtn", caret: caret, allowInitialCapital: true
++            ) { _ in different }
++            guard case .failure(.textChanged) = result else {
++                Issue.record("Only an initial capitalization can match")
++                continue
++            }
++        }
++        let strict = TextConverter.verifyEditorSuffix(original: suffix.text, caret: caret) { _ in "ghbdtn" }
++        guard case .failure(.textChanged) = strict else {
++            Issue.record("An edit between verification and replacement must be rejected")
++            return
++        }
+     }
+ 
+     @Test func stableMismatchAndContextChangeAbortTheEdit() {
